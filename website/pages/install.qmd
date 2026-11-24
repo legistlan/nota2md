@@ -19,7 +19,7 @@ pip install "nota2md[ocr]"   # also document2md, for the image and PDF OCR paths
 | `requests` | the one direct request the DOF's website gets |
 | `platformdirs` | picking the per-user cache directory |
 
-`nota2md` requires `scjn>=0.5.1` and `dofjson>=0.5.0`, both from PyPI; nothing
+`nota2md` requires `scjn>=0.7.0` and `dofjson>=0.5.0`, both from PyPI; nothing
 in either imports back from it. The OCR paths need
 [`document2md`](https://legistlan.github.io/document2md/) and its `mineru`
 server, which are heavy, so they are an optional extra imported lazily: the HTML
@@ -33,6 +33,7 @@ Three packages, three caches, none shared: clearing one must not clear another.
 |---|---|---|
 | what nota2md itself derives: the one snapshot `legal_provisions` extracted, the DOF notes it built | `nota2md.cache.CACHE_DIR` (`~/.cache/nota2md` on Linux, `~/Library/Caches/nota2md` on macOS) | `$NOTA2MD_CACHE_DIR` |
 | the four SCJN releases | `scjn.cache.CACHE_DIR` (`~/.cache/scjn`) | `$SCJN_CACHE_DIR` |
+| the link files from SCJN snapshots to DOF notes | `scjn-dof-links/` under `nota2md.cache.CACHE_DIR` | `$NOTA2MD_CACHE_DIR` |
 | the `notas-archivo` release | `dofjson.titulos.CACHE_DIR` (`~/.cache/dofjson`) | reassign `dofjson.titulos.CACHE_DIR` |
 
 The SCJN readers are disk-first: a `codNota` whose law is not on disk raises

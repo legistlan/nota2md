@@ -10,12 +10,13 @@ Mexico's official gazette, identified by its `codNota`. `legal_provisions(codNot
 Suprema Corte de Justicia de la Nación's (SCJN) consolidated text of the whole law at that reform
 when the `scjn-leyes` release covers the `codNota`, else the DOF's own HTML, image or PDF source
 (`source="dof"` forces it); `reconstruct_legal_provisions` replays a law's current text from its
-reform decrees; `nota2md.linking` matches an SCJN snapshot to the DOF `codNota` that produced it.
+reform decrees; `nota2md.snapshot_links` links an SCJN snapshot to the DOF `codNota` that published it
+with a ladder of named rules, and `nota2md.linking` is the first, legacy linker.
 The DOF is the official source of legal text; the SCJN is not, and `fuente: scjn` in a provenance
 header means exactly that.
 
 It is one package of the Legistlan project (the `legistlan` organization), the one a caller reaches
-for first: it requires `scjn>=0.5.1` and `dofjson>=0.5.0` from PyPI and re-exports their entry
+for first: it requires `scjn>=0.7.0` and `dofjson>=0.5.0` from PyPI and re-exports their entry
 points; nothing in either imports back from it. `document2md` is its optional `ocr` extra
 (`document2md>=0.3.0`), imported lazily, for notes predating the HTML era (pre-1999). It was
 `packages/nota2md` of a monorepo until 11 November 2026 (monorepo commit `f403872b1`); this
@@ -27,7 +28,8 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
 
 - **Read order**, the way a note's Markdown gets built: `nota2md.builder` (the entry points
   `legal_provisions` and `get_document`, the dispatcher between the SCJN corpus and the DOF, the
-  cut of a note out of its OCR'd page), `nota2md.linking` (the `codNota` seam), `nota2md.leyes`
+  cut of a note out of its OCR'd page), `nota2md.snapshot_links` (the `codNota` link: ladder, store,
+  lookup), `nota2md.linking` (the legacy linker), `nota2md.leyes`
   (`reconstruct_legal_provisions`), `nota2md.cache`, `nota2md.html_converter` (the one
   note-to-Markdown step), `nota2md.text`, `nota2md.cli` (`nota2md <codNota>`, `nota2md download`).
 - **The nine entry points**, all in `__all__`: `legal_provisions`, `reconstruct_legal_provisions`,
@@ -36,24 +38,34 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
   `download_scjn_leyes_catalog` and `iter_current_federal_laws`, re-exported from `scjn`. The
   re-exports exist so a caller does not need to know which package defines a name; the readers
   are `scjn`'s.
-- **The dispatcher.** `legal_provisions` consults the reverse index
-  (`download_scjn_leyes_index`) on every `source="auto"` call. A covered `codNota` is answered from
-  the snapshot, with the outline markers taken out (`markdown_de_snapshot(..., outline=False)`,
-  `scjn.outline.strip_markers`), written as `{slug}-{fecha}.md` with the corpus' `fuente: scjn`
-  header intact; a DOF answer is written as `nota-{codNota}.md`, so the file alone says where it
-  came from. A decree that reformed several laws raises `ValueError` listing the candidates
-  (`instrumento=` says which). An uncovered `codNota`, an asset not on disk or a network failure
-  reading the release fall back to the DOF, the last two with `warnings.warn`.
+- **The dispatcher.** `legal_provisions` looks the `codNota` up in the `leyes` link file
+  (`nota2md.snapshot_links.localiza_codNota`, read from the link store) on every `source="auto"`
+  call. A linked `codNota` is answered from the snapshot, with the outline markers taken out
+  (`markdown_de_snapshot(..., outline=False)`, `scjn.outline.strip_markers`), written as
+  `{slug}-{fecha}.md` with the corpus' `fuente: scjn` header intact; a DOF answer is written as
+  `nota-{codNota}.md`, so the file alone says where it came from. No link file means the DOF,
+  silently: it is the normal state until a `scjn-dof-links` release exists. A decree linked to
+  several laws raises `ValueError` listing the candidates (`instrumento=` says which). A `codNota`
+  no snapshot is linked to goes to the DOF; a tarball not on disk or a network failure reading the
+  release fall back to the DOF with `warnings.warn`.
 - **The DOF paths.** HTML (`beautifulsoup4` over `cadenaContenido`, standalone and the default DOF
   source) works for every note with digital text, including the days SIDOF lost, which `dofjson`
   recovers from `www.dof.gob.mx`; image and PDF OCR through `document2md` for the rest, with the
   note cut out of its page by fuzzy title matching against the day's index (`--min-confidence`,
   `--notas`). `--source image`/`pdf` on a note SIDOF does not have raises rather than fetching the
   wrong pages.
-- **Linking** (`nota2md.linking`) is the one SCJN-adjacent concern kept here: a `codNota` is a DOF
-  concept, and `scjn` imports no sibling. Title candidates first, the content-diff confirmation
-  second; a `codNota` another snapshot already claimed is never taken; an `ambiguous` date is
-  reported for a human. An absent link is worth more than a wrong one (monorepo issue #115).
+- **Linking** (`nota2md.snapshot_links`) is the one SCJN-adjacent concern kept here: a `codNota` is
+  a DOF concept, and `scjn` (0.7.0 holds SCJN data only) imports no sibling and returns no `codNota`.
+  A snapshot is linked by a ladder of named rules, one rule per issue; the ladder has one rule,
+  `unique_same_day_title` (a snapshot is linked to the DOF note published on its
+  `fecha_publicacion` whose title contains the instrument's `nombre`, when it is the only such note
+  that day and the instrument has no other snapshot that day). A link records its rule, its
+  `codNota` and the note's title; every snapshot, linked or not, carries one reason. A rule is
+  added one issue at a time, after the report of the previous step (`scripts/link_scjn_snapshots.py`)
+  has been reviewed by a person; a low number in that report is the finding, not something to
+  patch over with a fallback. `nota2md.linking` and `scripts/enlaza_scjn_legislacion.py` are the
+  legacy linker, untouched until the ladder replaces them. An absent link is worth more than a
+  wrong one (monorepo issue #115).
 - **Reconstruction** (`nota2md.leyes`) reads nothing from the SCJN. `source="html"` is its default,
   not `"auto"`: the article merge was validated on HTML-derived Markdown only. `nombre_ley` scopes
   a shared decree to one law.
@@ -70,11 +82,15 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
   `gazette-metadata`, `all`), each into the cache of the package that owns it. Pointing a package
   at a mirror of its releases is that package's variable (`SCJN_RELEASE_REPOSITORY`,
   `DOFJSON_RELEASE_REPOSITORY`); `nota2md` has none, since it fetches nothing itself.
+- **The link files** (`scjn-dof-links`, one `<coleccion>.json.gz` per SCJN collection) are
+  written by `scripts/link_scjn_snapshots.py` and are destined for a `scjn-dof-links` release of
+  this repository that does not exist yet; until then `--install` fills the local store.
 - **`historial-legislativo`** is this repository's one release, a frozen record whose notes are
   `.github/historial-legislativo.md`; nothing here can regenerate its assets and no workflow
   publishes them. `.github/migracion-diputados.md` is the audit that retired its source.
 - **Three caches, none shared.** `nota2md.cache.CACHE_DIR` (`$NOTA2MD_CACHE_DIR`; platformdirs,
-  `~/.cache/nota2md` on Linux) holds only what `nota2md` derives: `scjn-leyes/md/` (the one
+  `~/.cache/nota2md` on Linux) holds only what `nota2md` derives or installs: `scjn-dof-links/` (the
+  link files, read by `nota2md.snapshot_links`, absent until installed) and `scjn-leyes/md/` (the one
   snapshot a caller asked for, extracted from `scjn`'s tarball, a cache proper keyed by file name
   and never revalidated: `refrescar=True` or a deleted file re-extracts it) and `dof/` (rebuilt on
   every call, no freshness). The release assets live in `scjn.cache.CACHE_DIR` and
@@ -87,11 +103,15 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
 
 ## The scripts
 
-`scripts/` holds the three scripts whose output or input is this package's own. They import
+`scripts/` holds the four scripts whose output or input is this package's own. They import
 `nota2md` from the repository root and `scjn`/`dofjson` from PyPI; what they write goes under the
 gitignored `scripts/scjn/` or `--outdir`. A human runs every publish step.
 
-- `enlaza_scjn_legislacion.py` is step 4 of `scjn`'s crawl process (that repository's
+- `link_scjn_snapshots.py` runs the ladder of `nota2md.snapshot_links` offline over the five cached
+  SCJN collections and writes one link file per collection and `REPORT.md` (summary table, most
+  unlinked instruments, seeded samples of linked and unlinked snapshots) to `--outdir`; `--install`
+  copies the files into the link store. A person reads the report before the next rule is planned.
+- `enlaza_scjn_legislacion.py` (the legacy linker) is step 4 of `scjn`'s crawl process (that repository's
   `fetch_scjn_legislacion.py` crawls, its packaging scripts build the release): it links every
   snapshot of a crawled law to its `codNota` and writes `indice.json` per law, saving the DOF
   notes it considered beside it. `--instrumento` narrows the run; it needs the `notas-archivo`
@@ -101,7 +121,8 @@ gitignored `scripts/scjn/` or `--outdir`. A human runs every publish step.
   one, into the crawl's `estado.json` files and the published `indice-global.json.gz`. The
   `gh release upload` line it prints names `scjn.release.release_repository()`.
 - `regenera_fixtures_leyes.py` rewrites the fixtures above; a law whose history has a hole is
-  excluded and reported.
+  excluded and reported. It reads `codNota` off corpus snapshots, which `scjn` 0.7.0 no longer
+  carries, so it cannot run until it reads the link store.
 
 ## Documentation
 
@@ -195,4 +216,5 @@ there.
   lazily.
 - A behaviour that moves a document's output is proved, not argued: by `tests/test_leyes_44.py`
   over the 42 fixture laws for the reconstruction, and by the linking's status counts for a change
-  in `nota2md.linking`.
+  in `nota2md.linking`, and by the reason counts of the report of `scripts/link_scjn_snapshots.py`
+  for a change in `nota2md.snapshot_links`.

@@ -12,13 +12,13 @@ Nine entry points, all re-exported off the package itself
 
 | Entry point | Given | Returns or writes |
 |---|---|---|
-| `legal_provisions` | a `codNota`; an `outdir` is optional | the law's consolidated text at that reform from the SCJN corpus (`outdir/{slug}-{fecha}.md`), or, when the corpus does not cover it, the DOF's own Markdown (`outdir/nota-{codNota}.md`); with no `outdir`, written into the cache and returned as a `Path` |
+| `legal_provisions` | a `codNota`; an `outdir` is optional | the law's consolidated text at that reform from the SCJN corpus (`outdir/{slug}-{fecha}.md`), or, when no link file links a snapshot to the `codNota`, the DOF's own Markdown (`outdir/nota-{codNota}.md`); with no `outdir`, written into the cache and returned as a `Path` |
 | `reconstruct_legal_provisions` | a law's reform history, as a `codNota` list | its current text, written to `outdir/ley-{codNota}.md` |
 | `fetch_daily_legal_provisions` | a date, or a day already in hand | that whole day's legal provisions as one flat list, each naming its `edicion` |
 | `get_document` | a `codNota`, or a `get_nota` record already in hand | that same record with `cadenaContenido` holding Markdown instead of DOF HTML |
 | `legal_provisions_titles` | nothing; reads the whole `notas-archivo` cache | every legal provision ever published, as a stream of `codNota`, `titulo`, `fecha` and `codOrgaUno` records |
-| `download_scjn_leyes_corpus` | a law's slug | every snapshot of that law in the `scjn-leyes` release, with its `codNota` links |
-| `download_scjn_leyes_index` | nothing; one small release asset | the reverse index, `codNota` to law and snapshot |
+| `download_scjn_leyes_corpus` | a law's slug | every snapshot of that law in the `scjn-leyes` release: `archivo`, `fecha_publicacion`, Markdown |
+| `download_scjn_leyes_index` | nothing; one small release asset | the release's index: one entry per law with its name, tarball, snapshot count and classification |
 | `download_scjn_leyes_catalog` | nothing | every federal law the release publishes: `abrev`, `nombre`, `actualizado`, `materia`, `vigencia`, `resumen` |
 | `iter_current_federal_laws` | nothing; the release, read lazily | the current text of every federal law, one snapshot per law, as a generator |
 
@@ -34,10 +34,11 @@ legal_provisions(5793655, "output", instrumento="lft")   # one decree, several l
 ```
 
 A `codNota` whose decree reformed several laws at once raises `ValueError`
-listing the candidates rather than picking one. A `codNota` the corpus does not
-cover, an asset not on disk, or a network failure reading the release all fall
-back to the DOF path, the last two with a `warnings.warn`, so the fallback is
-never silent. How the text is chosen and cut is on [Sources](sources.qmd).
+listing the candidates rather than picking one. A `codNota` no snapshot is
+linked to, or a missing link file, falls back to the DOF path silently; a
+tarball not on disk or a network failure reading the release fall back too, with
+a `warnings.warn`, so that fallback is never silent. The link files are
+described on [Linking](linking.qmd). How the text is chosen and cut is on [Sources](sources.qmd).
 
 ## `get_document` and `fetch_daily_legal_provisions`
 
@@ -86,7 +87,7 @@ from nota2md import (
     download_scjn_leyes_index, iter_current_federal_laws,
 )
 
-indice = download_scjn_leyes_index()          # codNota -> [{slug, archivo, ...}]
+indice = download_scjn_leyes_index()          # {"instrumentos": {slug: {"nombre", "snapshots", ...}}}
 lfca = download_scjn_leyes_corpus("lfca")     # every snapshot of one law, oldest first
 catalogo = download_scjn_leyes_catalog(freshness=False)   # off the index alone
 

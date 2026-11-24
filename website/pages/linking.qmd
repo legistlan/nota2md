@@ -3,58 +3,83 @@ title: "Linking"
 ---
 
 A `codNota` is a concept of the gazette, and the Court's snapshots know nothing
-of it. `nota2md.linking` is the one place in the project that knows how a
-snapshot becomes a `codNota`: it matches every snapshot of a law against the
-DOF's own titles, and `legal_provisions`' SCJN path resolves the other
-direction, a `codNota` back to the snapshot it produced, through the same
-module. Nothing on the SCJN side imports it; `scjn` depends on no sibling
-package, and the seam sits here.
+of it: `scjn` 0.7.0 holds SCJN data only, and none of its readers returns a
+`codNota`. `nota2md.snapshot_links` is the one place in the project that knows
+how a snapshot becomes a `codNota`, and `legal_provisions`' SCJN path resolves
+the other direction, a `codNota` back to the snapshot it produced, through the
+same module. Nothing on the SCJN side imports it.
 
-## How a snapshot gets its `codNota`
+## A ladder of named rules
 
-For every snapshot of a law, dated by the SCJN's own reform table, the linking
-looks at the DOF's notes of that same day (the titles stream of the
-`notas-archivo` release) and asks two questions in order.
+The first linker (`nota2md.linking`: title candidates, a DECRETO/LEY fallback,
+a content diff and a promotion step) was hard to explain. It is being replaced
+by a ladder of named rules, built one rule per issue. Each rule is small enough
+to state in two sentences, every link records the rule that decided it and the
+evidence, and every step ends with a measured report over the whole corpus that
+a person reviews before the next rule is planned. A rule is added by appending
+one function to the ladder; a snapshot goes down the ladder until a rule links
+it.
 
-1. **Does a same-day title name the instrument?** The candidates are the notes
-   whose own title explicitly names the law (`title_candidates`); when no title
-   does, whichever same-day note opens with "DECRETO" or "LEY" is taken, since a
-   reform's title does not always spell out every law it amends. A single
-   candidate is the link.
-2. **Which candidate's text explains the change?** Every entry also gets a
-   content-diff confirmation: among that day's candidates with digital DOF text,
-   the one whose own text best accounts for what actually changed between this
-   snapshot and the previous one (`content_diff_confirmed_codNota`,
-   `content_diff_score`). When the title alone could not pick a winner, the
-   confirmation is the link, provided it clears the confirmation threshold and
-   the candidate is not already claimed by another snapshot.
+## Rule 1: `unique_same_day_title`
 
-Each snapshot's `indice.json` entry records the `codNota` matched to it
-(`null` when none), every same-day candidate, how the pool was resolved
-(`title_link_status`: `linked`, `content_diff`, `none`, `claimed` or
-`ambiguous`) and its confirmation. The DOF notes considered while linking
-travel inside each law's own tarball, so a link can be audited without going
-back to the network.
+> A snapshot is linked to a DOF note when that note was published on the
+> snapshot's `fecha_publicacion`, its title contains the instrument's name, it
+> is the only note of that day whose title does, and the instrument has no other
+> snapshot dated that day.
 
-An absent link is worth more than a wrong one: a date left `ambiguous`, several
-same-day candidates and no content confirmation among them, is reported for a
-human to review, never guessed. As of the release, 3,291 of the 3,724 `leyes`
-snapshots are linked to a `codNota`, 2,474 by title alone and 834 more by their
-content-diff confirmation; 526 of the linked ones are pre-1999.
+The instrument's name is the `nombre` of the collection's index entry, compared
+after folding accents and case and turning punctuation into spaces, on word
+boundaries (`LEY DE AGUA` is not in `LEY DE AGUAS NACIONALES`). It is
+deliberately strict: an absent link is worth more than a wrong one, and the
+report shows what the strictness costs. One limit is left in on purpose: a title
+can contain a law's name while publishing another instrument (`REGLAMENTO DE LA
+LEY DE AGUAS NACIONALES` contains the law's name), and rule 1 does not guard
+against it; the linked sample of the report is where a person looks for it.
+
+## Every snapshot gets a record and a reason
+
+A link records the snapshot's file, its date, the `codNota`, the name of the
+rule that made it (`rule`) and the note's title (`titulo`), the evidence a
+reader checks; an unlinked snapshot has `codNota` and `rule` empty and keeps
+its `candidates`, the same-day notes whose title names the instrument. Exactly
+one reason says why:
+
+| Reason | Meaning |
+|---|---|
+| `linked` | rule 1 held |
+| `date_not_in_titles` | the titles have no note at all on that date |
+| `no_title_names_it` | no same-day title contains the instrument's name |
+| `several_titles_name_it` | two or more same-day titles do |
+| `same_day_snapshots` | the instrument has two or more snapshots on that date |
+
+## The link files and the report
+
+The links are one gzip JSON per SCJN collection (`leyes`, `reglamentos`,
+`lineamientos`, `tratados`, `estatutos`), `<collection>.json.gz`, with every
+snapshot of every instrument listed, linked or not. They live under
+`<CACHE_DIR>/scjn-dof-links/` and are destined for a `scjn-dof-links` release of
+this repository that does not exist yet; until then
+`scripts/link_scjn_snapshots.py --install` fills the local store. All five
+collections are linked and reported, while `legal_provisions` reads the `leyes`
+file only. With no link file it answers from the DOF, silently.
+
+The same script writes `REPORT.md`: a table of reasons per collection, the
+instruments with the most unlinked snapshots, and seeded random samples of
+linked and unlinked snapshots to check by eye.
 
 ## What a `codNota` is used for
 
-- `legal_provisions(codNota)` consults the reverse index
-  (`download_scjn_leyes_index`) to decide whether the note is covered at all,
-  and reads the snapshot it maps to.
-- `reconstruct_legal_provisions` takes a law's `codNota` list, which
-  `download_scjn_leyes_corpus` gives one entry per reform, oldest first.
+- `legal_provisions(codNota)` looks the `codNota` up in the `leyes` link file to
+  decide whether a snapshot covers it, and reads that snapshot from the
+  `scjn-leyes` release.
+- `reconstruct_legal_provisions` takes a law's `codNota` list, which the link
+  file gives one entry per snapshot, oldest first.
 - "Reform N" of a law is the position of the reform in the SCJN's own
   chronological reform table, and a law's reform history is the `scjn-leyes`
-  release itself: `nota2md` publishes no dataset of its own.
+  release itself.
 
-## The script
+## The first linker
 
-`scripts/enlaza_scjn_legislacion.py` runs the linking over a crawl workspace,
-one `indice.json` per law, and is step 4 of `scjn`'s crawl process. See
-[Scripts](scripts.qmd).
+`nota2md.linking` and `scripts/enlaza_scjn_legislacion.py` are the legacy
+linker. They stay as they were until the ladder covers what they covered, as the
+reference the later rules are compared against. See [Scripts](scripts.qmd).
