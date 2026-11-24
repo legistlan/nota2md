@@ -3,8 +3,9 @@
 Four sources feed the same output, and legal_provisions() picks between them:
 
 * **SCJN** — the default, and the only one that is not the DOF's own text:
-  when the `scjn-leyes` release (issue #128) covers this codNota with a link
-  we are certain of, the result is the SCJN's consolidated text of the *whole
+  when the `scjn-leyes` release (issue #128) covers this codNota, that is,
+  when the `leyes` link file of `nota2md.snapshot_links` links a snapshot to
+  it (no link file means no coverage, and no warning), the result is the SCJN's consolidated text of the *whole
   law* as it read right after this reform, instead of the reform decree the
   DOF published (issue #117). It is read from a per-law tarball — no SIDOF
   request at all — and written with its ``fuente: scjn`` header intact,
@@ -35,13 +36,14 @@ optional dependency, so the HTML-only path stays lightweight.
 
 Issue #129 asked whether the SCJN corpus, now that it is the default source,
 makes the OCR paths (and document2md with them) obsolete for laws predating the
-DOF's HTML era. It does not, and the corpus itself is the evidence: of its
-3,724 `leyes` snapshots, 2,474 carry a codNota we are certain of, and only 526
-of those are pre-1999 — 365 pre-1999 law reforms are in the corpus with no
-certain codNota, and a codNota is what `legal_provisions` is asked for. For
+DOF's HTML era. It does not: a codNota is what `legal_provisions` is asked
+for, only the snapshots `nota2md.snapshot_links` links to one can be answered
+from the corpus, and the SCJN has no text at all for the older reforms. For
 those, and for every instrument outside `leyes` (reglamentos, tratados, NOMs,
 and everything the SCJN does not catalogue at all), the image/PDF OCR path is
-still the only way to get a Markdown at all. Kept.
+still the only way to get a Markdown at all. Kept. How many `leyes` snapshots
+carry a link is what the report of `scripts/link_scjn_snapshots.py` measures,
+and it changes with every rule added to the ladder, so no figure is kept here.
 
 Passing `converter` (a document2md.BatchConverter already `__enter__`'d by the
 caller) lets a batch of legal_provisions() calls share one already-warm
@@ -60,7 +62,7 @@ from dofjson.notas import notas_de_la_edicion
 from nota2md import cache
 from nota2md.cache import SIN_CACHE_DIR
 from nota2md.html_converter import html_to_markdown
-from nota2md.linking import localiza_codNota, snapshot_de_codNota
+from nota2md.snapshot_links import localiza_codNota, snapshot_de_codNota
 from scjn.release import AssetNotCached, markdown_de_snapshot
 
 
@@ -146,6 +148,15 @@ def _cache_dir_scjn(cache_dir):
     return cache_dir
 
 
+def _links_dir(cache_dir):
+    """Where the link store is read for a `legal_provisions` call: the
+    explicit `cache_dir` the caller named (the store is the
+    ``scjn-dof-links/`` folder of that same tree, like `md/`), otherwise
+    `nota2md.cache.CACHE_DIR`. Not the `scjn` cache `_cache_dir_scjn` gives:
+    the link files and the release assets are two separate directories."""
+    return SIN_CACHE_DIR if cache_dir is None else cache_dir
+
+
 def _snapshot_scjn(cod_nota, instrumento, cache_dir):
     """The SCJN's consolidated law text for `cod_nota`, or None when there is
     none to be had — including when it is simply not cached yet.
@@ -161,7 +172,8 @@ def _snapshot_scjn(cod_nota, instrumento, cache_dir):
     return _con_fallback_dof(
         cod_nota,
         lambda: snapshot_de_codNota(
-            cod_nota, instrumento=instrumento, cache_dir=_cache_dir_scjn(cache_dir)
+            cod_nota, instrumento=instrumento, cache_dir=_cache_dir_scjn(cache_dir),
+            links_dir=_links_dir(cache_dir),
         ),
     )
 
@@ -174,16 +186,20 @@ def _localiza_scjn(cod_nota, instrumento, cache_dir):
     return _con_fallback_dof(
         cod_nota,
         lambda: localiza_codNota(
-            cod_nota, instrumento=instrumento, cache_dir=_cache_dir_scjn(cache_dir)
+            cod_nota, instrumento=instrumento, cache_dir=_cache_dir_scjn(cache_dir),
+            links_dir=_links_dir(cache_dir),
         ),
     )
 
 
 def _con_fallback_dof(cod_nota, consulta):
-    """Run `consulta` against the `scjn-leyes` release, turning "not cached
-    yet" (`AssetNotCached`, or a stale `KeyError` from before issue #209) and
-    "release unreachable" into None (fall back to the DOF) with a warning —
-    see `_snapshot_scjn`."""
+    """Run `consulta` against the link store and the `scjn-leyes` release,
+    turning "not cached yet" (`AssetNotCached`, or the `KeyError` of a link
+    that names a file its tarball does not hold) and "release unreachable"
+    into None (fall back to the DOF) with a warning — see `_snapshot_scjn`.
+    A missing link file is not one of those: `consulta` answers None for it,
+    the normal state until a `scjn-dof-links` release exists, and the DOF is
+    used silently."""
     try:
         return consulta()
     except (KeyError, AssetNotCached) as exc:
