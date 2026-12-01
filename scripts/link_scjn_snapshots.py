@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Link every cached SCJN snapshot to the DOF note that published it, with the
 ladder of named rules of `nota2md.snapshot_links`, and report what that
-linked and what it did not. Offline: it reads the caches and nothing else.
+linked and what it did not. It reads the caches; the one thing it fetches
+from the network is the full text of some DOF notes (see below), and
+``--no-fetch`` keeps it entirely offline.
 
 For each of the five SCJN collections (``laws``, ``regulations``,
 ``guidelines``, ``treaties``, ``bylaws``, the names `scjn download` uses) it
@@ -22,8 +24,24 @@ is dated on are kept in memory); and it runs `nota2md.snapshot_links
   with the most unlinked snapshots; (c) per collection a seeded sample of
   linked snapshots with the DOF title they were linked to, for a person to
   check by eye; (d) per collection a seeded sample of the snapshots of each
-  reason they were not linked, with their candidates. Table (a) is also the
-  last thing printed.
+  reason they were not linked, with their candidates; (e) every link made by
+  rule 2, `unique_same_day_text`, and (f) every snapshot left with
+  `several_texts_cite_it`, since both are few and a person must read them
+  all; and a line of how many days needed note texts and how many are
+  complete. Table (a) is also the last thing printed.
+
+Rule 2 needs the full text of every note of a day. After rule 1, the days
+that need it are those on which a snapshot of a ``--text-collection``
+(default: ``laws`` only) has `no_title_names_it` and no title opens with
+DECRETO or LEY. Every note of those days is fetched with
+`nota2md.builder.get_document` (SIDOF, the DOF website as fallback) and cached
+under ``<outdir>/notes/``: ``<codNota>.md`` holds its Markdown and
+``<codNota>.empty`` records "fetched, no digital text", so nothing is fetched
+twice and a rerun fetches only what is missing. A failed fetch is counted and
+not cached, and leaves its day without complete texts (rule 2 then does not
+apply to it). ``--max-fetch-seconds N`` stops fetching cleanly after N seconds
+and links with what is complete; ``--no-fetch`` uses only the cache. A day's
+notes are the titled notes of the ``notas-archivo`` titles.
 
 The report is the deliverable: a person reads it before the next rule is
 planned, so a low number is a finding, not something to patch over here.
@@ -43,6 +61,7 @@ import datetime as dt
 import random
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -66,6 +85,13 @@ TOP_UNLINKED = 15
 
 #: Longest title or name a report cell shows; the full text is in the link file.
 _CELL_LIMIT = 200
+
+
+#: Where, under ``--outdir``, the fetched note texts are cached.
+NOTES_DIRNAME = "notes"
+
+#: How often (in notes) the text fetching reports its progress on stderr.
+PROGRESS_EVERY = 100
 
 
 class MissingCache(Exception):
@@ -193,6 +219,153 @@ def snapshot_total(result: CollectionResult) -> int:
     return sum(len(entry["snapshots"]) for entry in result.instrumentos.values())
 
 
+# --- the notes' texts (rule 2) ---------------------------------------------
+
+
+@dataclass
+class TextStats:
+    """What fetching the texts of the days rule 2 needs came to."""
+
+    needed_days: int = 0
+    complete_days: int = 0
+    #: notes of the needed days, however they were obtained
+    notes: int = 0
+    fetched: int = 0
+    cached: int = 0
+    #: notes (fetched or cached) with no digital text
+    no_text: int = 0
+    failed: int = 0
+    #: fetching stopped because ``--max-fetch-seconds`` ran out
+    stopped: bool = False
+
+    @property
+    def pending_days(self) -> int:
+        return self.needed_days - self.complete_days
+
+
+def _day_key(day: str) -> dt.date:
+    return dt.datetime.strptime(day, "%d-%m-%Y").date()
+
+
+def needed_days(results: dict[str, CollectionResult], titles_by_date: dict,
+                text_collections: list[str]) -> list[str]:
+    """The days (``DD-MM-YYYY``, oldest first) whose notes' texts rule 2
+    needs: those on which a snapshot of one of `text_collections` was left
+    with `no_title_names_it` and no title opens with DECRETO or LEY."""
+    days = set()
+    for coleccion in text_collections:
+        result = results.get(coleccion)
+        if result is None:
+            continue
+        for _, _, link in _all_snapshots(result):
+            if link.reason != sl.REASON_NO_TITLE_NAMES_IT:
+                continue
+            records = titles_by_date.get(link.fecha_publicacion, [])
+            if not any(sl.opens_with_decreto_or_ley(r["titulo"]) for r in records):
+                days.add(link.fecha_publicacion)
+    return sorted(days, key=_day_key)
+
+
+def read_cached_text(notes_dir: Path, cod_nota: int) -> tuple[bool, str | None]:
+    """``(True, markdown)`` for a cached note, ``(True, None)`` for one cached
+    as "fetched, no digital text", ``(False, None)`` for one not cached."""
+    text_file = notes_dir / f"{cod_nota}.md"
+    if text_file.is_file():
+        return True, text_file.read_text(encoding="utf-8")
+    if (notes_dir / f"{cod_nota}.empty").is_file():
+        return True, None
+    return False, None
+
+
+def write_cached_text(notes_dir: Path, cod_nota: int, text: str | None) -> None:
+    """Cache a fetched note: its Markdown, or an empty marker file when it has
+    no digital text. Lands through a partial file renamed into place."""
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    destination = notes_dir / (f"{cod_nota}.md" if text else f"{cod_nota}.empty")
+    partial = destination.with_name(destination.name + ".parcial")
+    partial.write_text(text or "", encoding="utf-8")
+    partial.replace(destination)
+
+
+def default_fetcher(cod_nota: int, fecha: dt.date) -> str | None:
+    """A note's Markdown through `nota2md.builder.get_document` (SIDOF, the DOF
+    website as fallback; the network), ``None`` when it has no digital text."""
+    from nota2md.builder import get_document
+
+    return get_document(cod_nota, fecha=fecha)["cadenaContenido"]
+
+
+def load_texts(
+    days: list[str], titles_by_date: dict, notes_dir: Path, fetcher, *, fetch: bool = True,
+    clock=time.monotonic, max_seconds: float | None = None, log=lambda message: None,
+) -> tuple[dict[int, str | None], TextStats]:
+    """The texts of every note of `days`, as ``codNota -> markdown or None``
+    (``None``: no digital text), and what it took.
+
+    Each note is read from the `notes_dir` cache or, unless `fetch` is false,
+    fetched with ``fetcher(codNota, date)`` and cached. A fetch that raises is
+    counted in `failed`, not cached, and the note is absent from the result: its
+    day is not complete. Once `max_seconds` of `clock()` have passed since the
+    start, nothing more is fetched (cached notes are still read) and
+    `stats.stopped` says so. `stats.complete_days` counts the days whose every
+    note has a result."""
+    stats = TextStats(needed_days=len(days))
+    texts: dict[int, str | None] = {}
+    start = clock()
+    processed = 0
+    for day in days:
+        fecha = _day_key(day)
+        complete = True
+        for cod_nota in sorted({int(r["codNota"]) for r in titles_by_date.get(day, [])}):
+            stats.notes += 1
+            found, text = read_cached_text(notes_dir, cod_nota)
+            if found:
+                stats.cached += 1
+            elif not fetch or stats.stopped:
+                complete = False
+                continue
+            elif max_seconds is not None and clock() - start >= max_seconds:
+                stats.stopped = True
+                complete = False
+                continue
+            else:
+                try:
+                    text = fetcher(cod_nota, fecha)
+                except Exception as exc:  # a failed fetch is counted, never fatal
+                    stats.failed += 1
+                    complete = False
+                    log(f"  fetch failed for codNota {cod_nota} ({day}): {exc}")
+                    processed += 1
+                    continue
+                text = text if text and text.strip() else None
+                write_cached_text(notes_dir, cod_nota, text)
+                stats.fetched += 1
+            texts[cod_nota] = text
+            if text is None:
+                stats.no_text += 1
+            processed += 1
+            if processed % PROGRESS_EVERY == 0:
+                log(f"  texts: {processed} notes ({stats.fetched} fetched, {stats.cached} "
+                    f"cached, {stats.failed} failed), days {stats.complete_days}/{stats.needed_days} complete")
+        if complete:
+            stats.complete_days += 1
+    return texts, stats
+
+
+def add_texts(titles_by_date: dict, days: list[str], texts: dict[int, str | None]) -> dict:
+    """`titles_by_date` with the ``"texto"`` key added, on the records of
+    `days`, to every note whose text is in `texts`. A note with no result keeps
+    no ``"texto"`` key, which is how rule 2 knows the day's texts are not all
+    at hand. The input is not modified."""
+    augmented = dict(titles_by_date)
+    for day in days:
+        augmented[day] = [
+            dict(r, texto=texts[int(r["codNota"])]) if int(r["codNota"]) in texts else dict(r)
+            for r in titles_by_date.get(day, [])
+        ]
+    return augmented
+
+
 # --- the report -------------------------------------------------------------
 
 
@@ -314,10 +487,61 @@ def unlinked_sample_table(
     return "\n".join(lines)
 
 
+def _stats_line(stats: TextStats) -> str:
+    line = (f"Note texts (rule 2): {stats.needed_days} days needed them, {stats.complete_days} "
+            f"are complete ({stats.pending_days} pending); {stats.notes} notes in those days, "
+            f"{stats.fetched} fetched, {stats.cached} read from the cache, {stats.no_text} "
+            f"with no digital text, {stats.failed} fetches failed.")
+    if stats.stopped:
+        line += " Fetching stopped at --max-fetch-seconds."
+    return line
+
+
+def rule_two_links_table(results: dict[str, CollectionResult]) -> str:
+    """Part (e): every link made by rule 2, in every collection."""
+    lines = ["| collection | instrument | nombre | archivo | codNota | DOF title |",
+             "|---|---|---|---|---|---|"]
+    n = 0
+    for coleccion, result in results.items():
+        for key, nombre, link in _all_snapshots(result):
+            if link.rule == sl.RULE_UNIQUE_SAME_DAY_TEXT:
+                n += 1
+                lines.append("| " + " | ".join([
+                    coleccion, _cell(key), _cell(nombre), _cell(link.archivo),
+                    str(link.codNota), _cell(link.titulo)]) + " |")
+    if not n:
+        lines.append("| (none) | | | | | |")
+    return "\n".join(lines)
+
+
+def several_texts_table(results: dict[str, CollectionResult], titles_by_date: dict) -> str:
+    """Part (f): every snapshot left with `several_texts_cite_it`, with each
+    candidate's `codNota` and title."""
+    lines = ["| collection | instrument | nombre | archivo | candidates |", "|---|---|---|---|---|"]
+    n = 0
+    for coleccion, result in results.items():
+        for key, nombre, link in _all_snapshots(result):
+            if link.reason != sl.REASON_SEVERAL_TEXTS_CITE_IT:
+                continue
+            n += 1
+            by_cod = {int(r["codNota"]): r["titulo"]
+                      for r in titles_by_date.get(link.fecha_publicacion, [])}
+            candidates = "; ".join(f"{c}: {by_cod.get(c, '?')}" for c in link.candidates)
+            lines.append("| " + " | ".join([
+                coleccion, _cell(key), _cell(nombre), _cell(link.archivo), _cell(candidates, 1200),
+            ]) + " |")
+    if not n:
+        lines.append("| (none) | | | | |")
+    return "\n".join(lines)
+
+
 def build_report(
-    results: dict[str, CollectionResult], titles_by_date: dict, *, sample: int, seed, generado: str
+    results: dict[str, CollectionResult], titles_by_date: dict, *, sample: int, seed,
+    generado: str, text_stats: TextStats | None = None,
 ) -> str:
-    """The whole REPORT.md: the four parts, in order."""
+    """The whole REPORT.md: the summary, the two lists of rule 2 and the
+    per-collection parts, in order."""
+    text_stats = text_stats or TextStats()
     out = [
         "# SCJN snapshot to DOF note links",
         "",
@@ -333,6 +557,16 @@ def build_report(
         "",
         "`not_cached` counts instruments whose tarball is not in the cache "
         "(skipped, not in the snapshot counts).",
+        "",
+        _stats_line(text_stats),
+        "",
+        "## (e) Every link made by `unique_same_day_text`",
+        "",
+        rule_two_links_table(results),
+        "",
+        "## (f) Every snapshot with reason `several_texts_cite_it`",
+        "",
+        several_texts_table(results, titles_by_date),
     ]
     for coleccion, result in results.items():
         out += ["", f"## {coleccion}", "", f"### (b) Instruments with the most unlinked snapshots", "",
@@ -340,8 +574,8 @@ def build_report(
                 f"### (c) {sample} linked snapshots, to check by eye", "",
                 linked_sample_table(result, sample, seed)]
         for reason in REASONS:
-            if reason == sl.REASON_LINKED:
-                continue
+            if reason in (sl.REASON_LINKED, sl.REASON_SEVERAL_TEXTS_CITE_IT):
+                continue  # linked: part (c); several texts: all listed in part (f)
             out += ["", f"### (d) {sample} snapshots with reason `{reason}`", "",
                     unlinked_sample_table(result, reason, titles_by_date, sample, seed)]
     return "\n".join(out) + "\n"
@@ -354,7 +588,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Link every cached SCJN snapshot to the DOF note that published it "
         "(rule ladder of nota2md.snapshot_links) and write the link files and REPORT.md. "
-        "Offline: reads the scjn and dofjson caches only."
+        "Reads the scjn and dofjson caches; fetches the texts of some DOF notes "
+        "(rule 2) unless --no-fetch."
     )
     parser.add_argument("--outdir", type=Path, default=DEFAULT_OUTDIR,
                         help="where <collection>.json.gz and REPORT.md are written "
@@ -371,6 +606,15 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--install", action="store_true",
                         help="also copy the link files into the nota2md link store "
                         "(<nota2md cache>/scjn-dof-links/), where legal_provisions reads them")
+    parser.add_argument("--text-collection", action="append",
+                        choices=sorted(COLLECTION_BY_CLI_NAME),
+                        help="collection whose snapshots may need the full text of a day's notes "
+                        "(rule 2); repeatable (default: laws only)")
+    parser.add_argument("--no-fetch", action="store_true",
+                        help="never fetch a note text: use only <outdir>/notes/, no network at all")
+    parser.add_argument("--max-fetch-seconds", type=float, default=None, metavar="N",
+                        help="stop fetching note texts after N seconds and link with what is "
+                        "complete (rerun to continue: fetched texts are cached)")
     parser.add_argument("--scjn-cache-dir", type=Path, default=None,
                         help="the scjn cache (default: scjn.cache.CACHE_DIR)")
     parser.add_argument("--dof-cache-dir", type=Path, default=None,
@@ -378,9 +622,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def run(args, log=lambda message: print(message, file=sys.stderr)) -> tuple[dict, dict, str]:
-    """Read the caches, link, write the files and the report; returns
-    ``(results, titles_by_date, summary_table)``. Raises `MissingCache`."""
+def run(
+    args, log=lambda message: print(message, file=sys.stderr), fetcher=None, clock=time.monotonic
+) -> tuple[dict, dict, str]:
+    """Read the caches, link, fetch the texts rule 2 needs, link again, write
+    the files and the report; returns ``(results, titles_by_date,
+    summary_table)``. `fetcher` (``fetcher(codNota, date) -> markdown or None``)
+    defaults to `default_fetcher`, the network; `clock` times
+    ``--max-fetch-seconds``. Raises `MissingCache`."""
     names = [COLLECTION_BY_CLI_NAME[c] for c in (args.collection or COLLECTION_BY_CLI_NAME)]
     # Keep the five collections in their canonical order whatever the flags' order.
     names = [c for c in sl.COLLECTIONS if c in names]
@@ -412,10 +661,32 @@ def run(args, log=lambda message: print(message, file=sys.stderr)) -> tuple[dict
             "run: nota2md download gazette-metadata"
         )
 
-    results = {
-        c: link_collection(c, indexes[c], snapshots[c], titles, keys=args.instrument)
-        for c in names
-    }
+    def link_all(titles_by_date):
+        return {
+            c: link_collection(c, indexes[c], snapshots[c], titles_by_date, keys=args.instrument)
+            for c in names
+        }
+
+    # First pass: no texts on the records, so rule 2 applies nowhere and the
+    # result is rule 1's. It says which days need their notes' texts.
+    results = link_all(titles)
+    text_names = [COLLECTION_BY_CLI_NAME[c] for c in (args.text_collection or ["laws"])]
+    days = needed_days(results, titles, text_names)
+    text_stats = TextStats()
+    if days:
+        log(f"rule 2 needs the notes of {len(days)} days")
+        texts, text_stats = load_texts(
+            days, titles, args.outdir / NOTES_DIRNAME, fetcher or default_fetcher,
+            fetch=not args.no_fetch, clock=clock, max_seconds=args.max_fetch_seconds, log=log,
+        )
+        log(f"  texts: {text_stats.complete_days}/{text_stats.needed_days} days complete, "
+            f"{text_stats.fetched} fetched, {text_stats.cached} cached, {text_stats.failed} failed")
+        # Only the text collections get the texts: a collection nobody asked
+        # texts for keeps rule 1's answer, even on a day whose texts are at hand
+        # because another collection needed them.
+        with_texts = link_all(add_texts(titles, days, texts))
+        results = {c: with_texts[c] if c in text_names else results[c] for c in names}
+        titles = add_texts(titles, days, texts)
     generado = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     args.outdir.mkdir(parents=True, exist_ok=True)
     for c, result in results.items():
@@ -426,7 +697,8 @@ def run(args, log=lambda message: print(message, file=sys.stderr)) -> tuple[dict
             store.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(written, store / written.name)
             log(f"installed {store / written.name}")
-    report = build_report(results, titles, sample=args.sample, seed=args.seed, generado=generado)
+    report = build_report(results, titles, sample=args.sample, seed=args.seed,
+                          generado=generado, text_stats=text_stats)
     (args.outdir / "REPORT.md").write_text(report, encoding="utf-8")
     log(f"wrote {args.outdir / 'REPORT.md'}")
     return results, titles, summary_table(results)

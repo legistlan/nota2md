@@ -13,9 +13,13 @@ and the evidence a person checks (`SnapshotLink.titulo`), and a snapshot no
 rule decides is kept with the reason it was not linked
 (`SnapshotLink.reason`). A rule is added by appending one function to
 `RULES`, one issue at a time, after the measured report of the previous step
-(`scripts/link_scjn_snapshots.py`) has been reviewed. Today the ladder has one
-rule, `RULE_UNIQUE_SAME_DAY_TITLE`, the strictest one: an absent link is worth
-more than a wrong one, and the report says what that strictness costs.
+(`scripts/link_scjn_snapshots.py`) has been reviewed. The ladder has two
+rules. Rule 1, `RULE_UNIQUE_SAME_DAY_TITLE`, is the strictest: it reads titles
+only. Rule 2, `RULE_UNIQUE_SAME_DAY_TEXT`, is for the notes whose title never
+names the law (an amount update published in a "Resolución Miscelánea
+Fiscal"): it reads the notes' full text, which the caller must supply. An
+absent link is worth more than a wrong one, and the report says what that
+strictness costs.
 
 **The store.** One gzip JSON per SCJN collection, ``<coleccion>.json.gz``, with
 every snapshot listed, linked or not (`write_links`, `read_links`), under
@@ -41,6 +45,8 @@ from scjn.release import markdown_de_snapshot
 
 #: Rule 1, the first and strictest rule of the ladder.
 RULE_UNIQUE_SAME_DAY_TITLE = "unique_same_day_title"
+#: Rule 2, which reads the full text of the day's notes.
+RULE_UNIQUE_SAME_DAY_TEXT = "unique_same_day_text"
 
 #: Why a snapshot is linked, or is not. Exactly one per snapshot.
 REASON_LINKED = "linked"
@@ -48,6 +54,10 @@ REASON_DATE_NOT_IN_TITLES = "date_not_in_titles"
 REASON_NO_TITLE_NAMES_IT = "no_title_names_it"
 REASON_SEVERAL_TITLES_NAME_IT = "several_titles_name_it"
 REASON_SAME_DAY_SNAPSHOTS = "same_day_snapshots"
+#: Rule 2 applied (no title of the day opens with DECRETO or LEY, every note's
+#: text is at hand) and no text, or more than one, cites the instrument.
+REASON_NO_TEXT_CITES_IT = "no_text_cites_it"
+REASON_SEVERAL_TEXTS_CITE_IT = "several_texts_cite_it"
 
 #: Every reason, in the order the report lists them.
 REASONS = (
@@ -56,6 +66,8 @@ REASONS = (
     REASON_NO_TITLE_NAMES_IT,
     REASON_SEVERAL_TITLES_NAME_IT,
     REASON_SAME_DAY_SNAPSHOTS,
+    REASON_NO_TEXT_CITES_IT,
+    REASON_SEVERAL_TEXTS_CITE_IT,
 )
 
 #: The five SCJN collections a link file can be written for.
@@ -131,7 +143,7 @@ def _candidates(nombre: str, records: list[dict]) -> list[int]:
 
 
 def unique_same_day_title(
-    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str]
+    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
 ) -> SnapshotLink:
     """Rule 1 (`RULE_UNIQUE_SAME_DAY_TITLE`): A snapshot is linked to a DOF
     note when that note was published on the snapshot's `fecha_publicacion`,
@@ -142,7 +154,8 @@ def unique_same_day_title(
     `snapshot` a ``{"archivo", "fecha_publicacion"}`` mapping, `records` the
     DOF title records published on that date and `snapshot_dates` the
     `fecha_publicacion` of every snapshot of the instrument (the snapshot's
-    own included). Returns the linked `SnapshotLink`, or an unlinked one that
+    own included); `previous` (the record an earlier rule left) is accepted
+    for the ladder's uniform call and ignored. Returns the linked `SnapshotLink`, or an unlinked one that
     carries the reason: `REASON_DATE_NOT_IN_TITLES` when `records` is empty,
     `REASON_SAME_DAY_SNAPSHOTS` when the instrument has a second snapshot that
     day (checked before counting titles, `candidates` still filled),
@@ -170,13 +183,69 @@ def unique_same_day_title(
     return link
 
 
+def opens_with_decreto_or_ley(titulo: str) -> bool:
+    """Whether the first word of the normalized title is ``decreto`` or
+    ``ley``: the note is a decree or a law, and names what it reforms in its
+    title (rule 2 leaves those days to rule 1)."""
+    words = normalize_title(titulo).split()
+    return bool(words) and words[0] in ("decreto", "ley")
+
+
+def unique_same_day_text(
+    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
+) -> SnapshotLink | None:
+    """Rule 2 (`RULE_UNIQUE_SAME_DAY_TEXT`): A snapshot that no title names is
+    linked to a DOF note when no title of that day opens with DECRETO or LEY,
+    the full text of every note of that day is at hand, and exactly one of
+    those texts contains the instrument's name.
+
+    The text travels on the day's `records` as an optional ``"texto"`` key,
+    the note's Markdown (``None`` or ``""`` means the note has no digital
+    text and cites nothing). Returns ``None``, "does not apply, the previous
+    record stands", unless `previous` is the record rule 1 left with
+    `REASON_NO_TITLE_NAMES_IT`, no title of the day opens with DECRETO or LEY
+    (`opens_with_decreto_or_ley`) and every record carries ``"texto"``. When it
+    applies: exactly one citing text links the snapshot (`candidates` is that
+    `codNota`); several give `REASON_SEVERAL_TEXTS_CITE_IT` with all of them as
+    `candidates`, never picking by how often a text cites the name; none give
+    `REASON_NO_TEXT_CITES_IT`. "Cites" is `names_instrument` on the text, the
+    test rule 1 applies to titles: no fuzzy matching, no name variants.
+    """
+    if previous is None or previous.reason != REASON_NO_TITLE_NAMES_IT:
+        return None
+    if any(opens_with_decreto_or_ley(r["titulo"]) for r in records):
+        return None
+    if any("texto" not in r for r in records):
+        return None
+    candidates = sorted({
+        int(r["codNota"]) for r in records if r["texto"] and names_instrument(nombre, r["texto"])
+    })
+    link = SnapshotLink(
+        archivo=snapshot["archivo"], fecha_publicacion=snapshot["fecha_publicacion"],
+        candidates=candidates,
+    )
+    if not candidates:
+        link.reason = REASON_NO_TEXT_CITES_IT
+    elif len(candidates) > 1:
+        link.reason = REASON_SEVERAL_TEXTS_CITE_IT
+    else:
+        link.codNota = candidates[0]
+        link.rule = RULE_UNIQUE_SAME_DAY_TEXT
+        link.reason = REASON_LINKED
+        link.titulo = next(r["titulo"] for r in records if int(r["codNota"]) == link.codNota)
+    return link
+
+
 #: The ladder, in the order the rules are tried. A rule takes the
-#: instrument's name, one snapshot, that day's DOF title records and the dates
-#: of every snapshot of the instrument; it returns a `SnapshotLink` that is
-#: linked (`codNota` set) when it decided, and otherwise an unlinked one
-#: carrying why it did not (the next rule is then tried). A later issue adds a
-#: rule by appending one function here.
-RULES = (unique_same_day_title,)
+#: instrument's name, one snapshot, that day's DOF title records, the dates of
+#: every snapshot of the instrument and `previous`, the record the earlier
+#: rules left for this snapshot (``None`` for the first rule). It returns a
+#: `SnapshotLink`: linked (`codNota` set) when it decided, in which case the
+#: ladder stops; unlinked, carrying why it did not, in which case that record
+#: replaces `previous` and the next rule is tried; or ``None``, "this rule does
+#: not apply here", in which case `previous` (and its reason and candidates)
+#: stands. A later issue adds a rule by appending one function here.
+RULES = (unique_same_day_title, unique_same_day_text)
 
 
 def link_instrument(
@@ -187,16 +256,20 @@ def link_instrument(
 
     `snapshots` is a list of ``{"archivo", "fecha_publicacion"}`` and
     `titles_by_date` maps ``DD-MM-YYYY`` to that day's DOF title records
-    (``{"codNota", "titulo", ...}``). Each snapshot goes down `rules` until one
-    links it; a snapshot no rule links keeps the unlinked record of the last
-    rule tried, so it always carries a reason."""
+    (``{"codNota", "titulo", ...}``, with the optional ``"texto"`` rule 2
+    reads). Each snapshot goes down `rules` until one links it; a snapshot no
+    rule links keeps the unlinked record of the last rule that applied, so it
+    always carries a reason."""
     dates = [s["fecha_publicacion"] for s in snapshots]
     links = []
     for snapshot in snapshots:
         records = titles_by_date.get(snapshot["fecha_publicacion"], [])
         link = None
         for rule in rules:
-            link = rule(nombre, snapshot, records, dates)
+            result = rule(nombre, snapshot, records, dates, link)
+            if result is None:
+                continue
+            link = result
             if link.codNota is not None:
                 break
         links.append(link)

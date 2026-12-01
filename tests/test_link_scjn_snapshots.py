@@ -8,6 +8,7 @@ import io
 import json
 import shutil
 import tarfile
+import datetime as dt
 import tempfile
 import unittest
 from pathlib import Path
@@ -116,7 +117,12 @@ class TestReport(unittest.TestCase):
         self.assertIn("### (b) Instruments with the most unlinked snapshots", report)
         self.assertIn("### (c) 2 linked snapshots, to check by eye", report)
         for reason in sl.REASONS[1:]:
+            if reason == sl.REASON_SEVERAL_TEXTS_CITE_IT:
+                continue  # every such snapshot is listed in part (f)
             self.assertIn(f"### (d) 2 snapshots with reason `{reason}`", report)
+        self.assertIn("## (e) Every link made by `unique_same_day_text`", report)
+        self.assertIn("## (f) Every snapshot with reason `several_texts_cite_it`", report)
+        self.assertIn("Note texts (rule 2): 0 days needed them", report)
         self.assertEqual(report.count("### (b)"), 2)  # one per collection
 
     def test_summary_has_a_row_per_collection_and_a_total_with_percentages(self):
@@ -197,8 +203,10 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
         (self.dof / "notas-2000.tgz").write_bytes(self.dof_notes)
 
     def args(self, *extra):
+        # --no-fetch: the fabricated day 02-01-2000 needs a note text, and no
+        # test may touch the network; the tests that fetch inject a fetcher.
         return script.parse_args([
-            "--outdir", str(self.out), "--collection", "laws",
+            "--outdir", str(self.out), "--collection", "laws", "--no-fetch",
             "--scjn-cache-dir", str(self.scjn), "--dof-cache-dir", str(self.dof), *extra,
         ])
 
@@ -213,7 +221,7 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
         self.assertEqual([l.reason for l in leyes.instrumentos["lfca"]["snapshots"]],
                          [sl.REASON_LINKED, sl.REASON_NO_TITLE_NAMES_IT])
         written = json.loads(gzip.decompress((self.out / "leyes.json.gz").read_bytes()))
-        self.assertEqual(written["rules"], ["unique_same_day_title"])
+        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_text"])
         self.assertEqual(written["instrumentos"]["lfca"]["snapshots"][0]["codNota"], 1)
         self.assertIn("| leyes | 1 | 2 | 1 (50.0%) |", table)
 
@@ -226,7 +234,7 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
         script.run(self.args("--seed", "3"), log=lambda m: None)
         first = (self.out / "leyes.json.gz").read_bytes(), (self.out / "REPORT.md").read_text()
         out2 = self.tmp / "out2"
-        argv = ["--outdir", str(out2), "--collection", "laws", "--seed", "3",
+        argv = ["--outdir", str(out2), "--collection", "laws", "--seed", "3", "--no-fetch",
                 "--scjn-cache-dir", str(self.scjn), "--dof-cache-dir", str(self.dof)]
         script.run(script.parse_args(argv), log=lambda m: None)
 
@@ -249,7 +257,7 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
     def test_a_missing_index_ends_with_status_2_naming_the_command(self):
         (self.scjn / "scjn-leyes" / "indice-global.json.gz").unlink()
         with patch("sys.stderr", new_callable=io.StringIO) as err:
-            status = script.main(["--outdir", str(self.out), "--collection", "laws",
+            status = script.main(["--outdir", str(self.out), "--collection", "laws", "--no-fetch",
                                   "--scjn-cache-dir", str(self.scjn),
                                   "--dof-cache-dir", str(self.dof)])
 
@@ -259,7 +267,7 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
     def test_an_empty_titles_cache_ends_with_status_2_naming_the_command(self):
         (self.dof / "notas-2000.tgz").unlink()
         with patch("sys.stderr", new_callable=io.StringIO) as err:
-            status = script.main(["--outdir", str(self.out), "--collection", "laws",
+            status = script.main(["--outdir", str(self.out), "--collection", "laws", "--no-fetch",
                                   "--scjn-cache-dir", str(self.scjn),
                                   "--dof-cache-dir", str(self.dof)])
 
@@ -281,3 +289,285 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
                                   "--outdir", str(self.out)])
 
         self.assertEqual(status, 2)
+
+
+# --- rule 2: the texts of the days that need them ---------------------------
+
+
+def _rec(cod, titulo):
+    return {"codNota": str(cod), "titulo": titulo}
+
+
+#: A cff-shaped law with a snapshot on a day of Miscelanea notes (no DECRETO or
+#: LEY title), a snapshot on a day with a DECRETO title, one with a title that
+#: names it, and a snapshot of another collection on a Miscelanea day.
+CFF_INDEX = {"instrumentos": {"cff": {"nombre": "CÓDIGO Fiscal de la Federación", "snapshots": 3}}}
+CFF_SNAPSHOTS = {"cff": [snap("28-12-2025"), snap("03-01-2014"), snap("05-05-2005")]}
+CFF_TITLES = {
+    "28-12-2025": [_rec(5777218, "Resolución Miscelánea Fiscal para 2026"),
+                   _rec(5777219, "Anexos 4, 5, 6, 8, 15 y 25 de la Resolución Miscelánea Fiscal para 2026"),
+                   _rec(5777220, "AVISO de otra cosa")],
+    "03-01-2014": [_rec(1, "DECRETO por el que se reforma algo"), _rec(2, "Resolución")],
+    "05-05-2005": [_rec(9, "REFORMA al Código Fiscal de la Federación")],
+}
+TEXTS = {
+    5777218: "sin citas",
+    5777219: "conforme al Código Fiscal de la Federación",
+    5777220: None,
+}
+REG_INDEX = {"instrumentos": {"7": {"nombre": "Código Fiscal de la Federación", "snapshots": 1}}}
+REG_SNAPSHOTS = {"7": [snap("28-12-2025")]}
+
+
+class FakeFetcher:
+    def __init__(self, texts=None, fail=()):
+        self.texts = TEXTS if texts is None else texts
+        self.fail = set(fail)
+        self.calls = []
+
+    def __call__(self, cod_nota, fecha):
+        self.calls.append((cod_nota, fecha))
+        if cod_nota in self.fail:
+            raise OSError("boom")
+        return self.texts[cod_nota]
+
+
+def link_cff(titles=CFF_TITLES):
+    return {
+        "leyes": script.link_collection("leyes", CFF_INDEX, CFF_SNAPSHOTS, titles),
+        "reglamentos": script.link_collection("reglamentos", REG_INDEX, REG_SNAPSHOTS, titles),
+    }
+
+
+class TestDaySelection(unittest.TestCase):
+    def test_only_no_title_names_it_days_without_a_decreto_or_ley_title(self):
+        results = link_cff()
+
+        self.assertEqual(script.needed_days(results, CFF_TITLES, ["leyes"]), ["28-12-2025"])
+
+    def test_only_the_text_collections_count(self):
+        results = link_cff()
+
+        self.assertEqual(script.needed_days(results, CFF_TITLES, ["reglamentos"]), ["28-12-2025"])
+        self.assertEqual(script.needed_days(results, CFF_TITLES, []), [])
+        self.assertEqual(script.needed_days({"leyes": results["leyes"]}, CFF_TITLES, ["tratados"]), [])
+
+    def test_days_come_out_oldest_first(self):
+        index = {"instrumentos": {"x": {"nombre": "LEY X", "snapshots": 2}}}
+        titles = {"01-01-2010": [_rec(1, "Aviso")], "31-12-2001": [_rec(2, "Aviso")]}
+        result = script.link_collection(
+            "leyes", index, {"x": [snap("01-01-2010"), snap("31-12-2001")]}, titles
+        )
+
+        self.assertEqual(script.needed_days({"leyes": result}, titles, ["leyes"]),
+                         ["31-12-2001", "01-01-2010"])
+
+
+class TestLoadTexts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp))
+        self.notes = self.tmp / "notes"
+
+    def load(self, fetcher, **kwargs):
+        return script.load_texts(["28-12-2025"], CFF_TITLES, self.notes, fetcher, **kwargs)
+
+    def test_fetches_every_note_of_the_day_and_caches_them(self):
+        fetcher = FakeFetcher()
+        texts, stats = self.load(fetcher)
+
+        self.assertEqual(texts, TEXTS)
+        self.assertEqual(sorted(c for c, _ in fetcher.calls), [5777218, 5777219, 5777220])
+        self.assertEqual((stats.fetched, stats.cached, stats.no_text, stats.failed), (3, 0, 1, 0))
+        self.assertEqual((stats.needed_days, stats.complete_days, stats.pending_days), (1, 1, 0))
+        self.assertEqual((self.notes / "5777219.md").read_text(), TEXTS[5777219])
+        # "fetched, no digital text" is a distinct, empty marker file
+        self.assertTrue((self.notes / "5777220.empty").is_file())
+        self.assertFalse((self.notes / "5777220.md").exists())
+
+    def test_the_date_goes_to_the_fetcher(self):
+        fetcher = FakeFetcher()
+        self.load(fetcher)
+
+        self.assertEqual({d for _, d in fetcher.calls}, {dt.date(2025, 12, 28)})
+
+    def test_a_second_run_hits_the_cache_including_the_no_text_marker(self):
+        self.load(FakeFetcher())
+        fetcher = FakeFetcher()
+        texts, stats = self.load(fetcher)
+
+        self.assertEqual(fetcher.calls, [])
+        self.assertEqual(texts, TEXTS)
+        self.assertEqual((stats.fetched, stats.cached, stats.no_text), (0, 3, 1))
+
+    def test_a_failed_fetch_is_counted_not_cached_and_leaves_the_day_incomplete(self):
+        fetcher = FakeFetcher(fail={5777219})
+        texts, stats = self.load(fetcher)
+
+        self.assertNotIn(5777219, texts)
+        self.assertEqual((stats.failed, stats.fetched, stats.complete_days, stats.pending_days),
+                         (1, 2, 0, 1))
+        self.assertFalse((self.notes / "5777219.md").exists())
+        self.assertFalse((self.notes / "5777219.empty").exists())
+
+        # Resumable: only the missing note is fetched on the rerun.
+        retry = FakeFetcher()
+        texts, stats = self.load(retry)
+        self.assertEqual([c for c, _ in retry.calls], [5777219])
+        self.assertEqual(stats.complete_days, 1)
+
+    def test_no_fetch_reads_only_the_cache(self):
+        fetcher = FakeFetcher()
+        texts, stats = self.load(fetcher, fetch=False)
+
+        self.assertEqual(fetcher.calls, [])
+        self.assertEqual(texts, {})
+        self.assertEqual((stats.complete_days, stats.pending_days), (0, 1))
+        self.assertFalse(self.notes.exists())
+
+    def test_max_seconds_stops_cleanly_with_a_fake_clock(self):
+        ticks = iter([0, 0, 5, 20, 20, 20, 20])  # start, then one reading per fetch attempt
+        fetcher = FakeFetcher()
+        texts, stats = self.load(fetcher, clock=lambda: next(ticks), max_seconds=10)
+
+        self.assertEqual(len(fetcher.calls), 2)  # the third attempt saw 20 >= 10
+        self.assertTrue(stats.stopped)
+        self.assertEqual((stats.fetched, stats.complete_days, stats.pending_days), (2, 0, 1))
+
+    def test_progress_is_reported_every_hundred_notes(self):
+        titles = {"28-12-2025": [_rec(i, "Aviso") for i in range(1, 251)]}
+        messages = []
+        script.load_texts(["28-12-2025"], titles, self.notes,
+                          lambda c, f: "t", log=messages.append)
+
+        self.assertEqual(len(messages), 2)
+        self.assertIn("100 notes", messages[0])
+
+    def test_add_texts_marks_only_notes_with_a_result_and_does_not_mutate(self):
+        out = script.add_texts(CFF_TITLES, ["28-12-2025"], {5777219: "t"})
+
+        by_cod = {r["codNota"]: r for r in out["28-12-2025"]}
+        self.assertEqual(by_cod["5777219"]["texto"], "t")
+        self.assertNotIn("texto", by_cod["5777218"])
+        self.assertNotIn("texto", CFF_TITLES["28-12-2025"][1])
+        self.assertIs(out["03-01-2014"], CFF_TITLES["03-01-2014"])
+
+
+class TestRuleTwoInARun(unittest.TestCase):
+    """The whole script with an injected fetcher over fabricated caches."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp))
+        self.scjn, self.dof, self.out = self.tmp / "scjn", self.tmp / "dof", self.tmp / "out"
+        (self.scjn / "scjn-leyes").mkdir(parents=True)
+        (self.scjn / "scjn-reglamentos").mkdir(parents=True)
+        self.dof.mkdir()
+        for folder, name, key, index, files in (
+            ("scjn-leyes", "leyes", "cff", CFF_INDEX, {"cff": CFF_SNAPSHOTS["cff"]}),
+            ("scjn-reglamentos", "reglamentos", "7", REG_INDEX, {"7": REG_SNAPSHOTS["7"]}),
+        ):
+            entry = dict(index["instrumentos"][key], asset=f"{key}.tgz")
+            payload = {"generado": "g", "coleccion": name, "instrumentos": {key: entry}}
+            (self.scjn / folder / "indice-global.json.gz").write_bytes(
+                gzip.compress(json.dumps(payload).encode()))
+            (self.scjn / folder / f"{key}.tgz").write_bytes(_tgz(
+                {f"{key}/{s['archivo']}": "texto" for s in files[key]}))
+        by_day = {}
+        for day, records in CFF_TITLES.items():
+            d, m, y = day.split("-")
+            by_day[f"{d}{m}{y}-notas.json"] = json.dumps({"NotasMatutinas": [
+                {"codNota": r["codNota"], "titulo": r["titulo"], "fecha": day} for r in records]})
+        (self.dof / "notas-2025.tgz").write_bytes(_tgz(by_day))
+
+    def args(self, *extra):
+        return script.parse_args([
+            "--outdir", str(self.out), "--collection", "laws", "--collection", "regulations",
+            "--scjn-cache-dir", str(self.scjn), "--dof-cache-dir", str(self.dof), *extra,
+        ])
+
+    def run_script(self, *extra, fetcher=None, **kwargs):
+        with patch("requests.get", side_effect=AssertionError("network")):
+            return script.run(self.args(*extra), log=lambda m: None, fetcher=fetcher or FakeFetcher(),
+                              **kwargs)
+
+    def test_laws_only_by_default_and_the_link_is_made_by_rule_two(self):
+        fetcher = FakeFetcher()
+        results, _, _ = self.run_script(fetcher=fetcher)
+
+        cff = results["leyes"].instrumentos["cff"]["snapshots"]
+        by_date = {s.fecha_publicacion: s for s in cff}
+        self.assertEqual(by_date["28-12-2025"].codNota, 5777219)
+        self.assertEqual(by_date["28-12-2025"].rule, sl.RULE_UNIQUE_SAME_DAY_TEXT)
+        self.assertEqual(by_date["03-01-2014"].reason, sl.REASON_NO_TITLE_NAMES_IT)
+        self.assertEqual(by_date["05-05-2005"].rule, sl.RULE_UNIQUE_SAME_DAY_TITLE)
+        # the regulation of the same day is not linked: texts are for laws only
+        reg = results["reglamentos"].instrumentos["7"]["snapshots"][0]
+        self.assertEqual(reg.reason, sl.REASON_NO_TITLE_NAMES_IT)
+        self.assertEqual(len(fetcher.calls), 3)
+        self.assertEqual(sorted(p.name for p in (self.out / "notes").iterdir()),
+                         ["5777218.md", "5777219.md", "5777220.empty"])
+
+    def test_text_collection_adds_regulations(self):
+        results, _, _ = self.run_script("--text-collection", "laws", "--text-collection", "regulations")
+
+        reg = results["reglamentos"].instrumentos["7"]["snapshots"][0]
+        self.assertEqual(reg.codNota, 5777219)
+
+    def test_no_fetch_with_an_empty_cache_changes_no_reason(self):
+        fetcher = FakeFetcher()
+        no_fetch, _, _ = self.run_script("--no-fetch", fetcher=fetcher)
+        self.assertEqual(fetcher.calls, [])
+        self.assertFalse((self.out / "notes").exists())
+        with_rule_one_only = {
+            "leyes": script.link_collection("leyes", CFF_INDEX, CFF_SNAPSHOTS, CFF_TITLES),
+        }
+        got = sorted((s.archivo, s.reason, s.codNota, s.rule)
+                     for s in no_fetch["leyes"].instrumentos["cff"]["snapshots"])
+        rule_one = sorted((s.archivo, s.reason, s.codNota, s.rule)
+                          for s in with_rule_one_only["leyes"].instrumentos["cff"]["snapshots"])
+        self.assertEqual(got, rule_one)
+        self.assertEqual(
+            {s.reason for s in no_fetch["leyes"].instrumentos["cff"]["snapshots"]},
+            {sl.REASON_LINKED, sl.REASON_NO_TITLE_NAMES_IT},
+        )
+
+    def test_max_fetch_seconds_links_with_what_is_complete_and_reports_pending(self):
+        ticks = iter([0] + [100] * 50)
+        self.run_script("--max-fetch-seconds", "10", clock=lambda: next(ticks))
+        report = (self.out / "REPORT.md").read_text()
+
+        self.assertIn("1 days needed them, 0 are complete (1 pending)", report)
+        self.assertIn("Fetching stopped at --max-fetch-seconds.", report)
+
+    def test_the_report_lists_every_rule_two_link_and_every_several_texts_snapshot(self):
+        self.run_script()
+        report = (self.out / "REPORT.md").read_text()
+
+        part_e = report.split("## (e)")[1].split("## (f)")[0]
+        self.assertIn("| leyes | cff | CÓDIGO Fiscal de la Federación | 28-12-2025.md | 5777219 | Anexos 4, 5, 6", part_e)
+        self.assertIn("1 days needed them, 1 are complete (0 pending); 3 notes in those days, "
+                      "3 fetched, 0 read from the cache, 1 with no digital text, 0 fetches failed.", report)
+
+    def test_a_second_run_fetches_nothing(self):
+        self.run_script()
+        fetcher = FakeFetcher()
+        self.run_script(fetcher=fetcher)
+
+        self.assertEqual(fetcher.calls, [])
+
+    def test_several_texts_are_listed_with_their_candidates(self):
+        texts = {5777218: "Código Fiscal de la Federación", 5777219: "Código Fiscal de la Federación",
+                 5777220: None}
+        self.run_script(fetcher=FakeFetcher(texts))
+        report = (self.out / "REPORT.md").read_text()
+
+        part_f = report.split("## (f)")[1].split("\n## leyes")[0]
+        self.assertIn("| leyes | cff | CÓDIGO Fiscal de la Federación | 28-12-2025.md | "
+                      "5777218: Resolución Miscelánea Fiscal para 2026; 5777219: Anexos", part_f)
+        written = json.loads(gzip.decompress((self.out / "leyes.json.gz").read_bytes()))
+        snap_ = next(s for s in written["instrumentos"]["cff"]["snapshots"]
+                     if s["fecha_publicacion"] == "28-12-2025")
+        self.assertEqual(snap_["reason"], sl.REASON_SEVERAL_TEXTS_CITE_IT)
+        self.assertEqual(snap_["candidates"], [5777218, 5777219])
+        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_text"])
