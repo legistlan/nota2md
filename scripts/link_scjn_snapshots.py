@@ -66,6 +66,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
+# Running this file puts `scripts/` first on `sys.path`, and the crawl
+# workspace `scripts/scjn/` (where --outdir defaults) then shadows the real
+# `scjn` package as a namespace package. Take `scripts/` off the path.
+_SCRIPTS = Path(__file__).resolve().parent
+sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != _SCRIPTS]
 sys.path.insert(0, str(_ROOT))
 
 import dofjson.titulos as dof_titles  # noqa: E402
