@@ -7,7 +7,7 @@ One DOF note to Markdown. `legal_provisions(codNota)` returns the SCJN's consoli
 whole law at that reform when the `scjn-leyes` release covers the `codNota`, else the DOF's own
 HTML, image or PDF source (`source="dof"` forces it); `reconstruct_legal_provisions` replays a
 law's current text from its reform decrees; `nota2md.snapshot_links` links an SCJN snapshot to the DOF
-`codNota` that published it, with a ladder of named rules (one so far). The DOF (*Diario Oficial de la Federación*, read through
+`codNota` that published it, with a ladder of named rules (two so far). The DOF (*Diario Oficial de la Federación*, read through
 [`dofjson`](https://github.com/legistlan/dofjson)) is the official source of legal text; the SCJN
 (read through [`scjn`](https://github.com/legistlan/scjn)) is not, and `fuente: scjn` in a provenance
 header means exactly that. `nota2md` is one package of the Legistlan project and the one a caller
@@ -26,9 +26,11 @@ entry points, and nothing in either imports back from it.
 > any more (the `scjn-leyes` index has no `codNota` section and a law's tarball has no `indice.json`
 > or `notas/`), so `scjn>=` is now `0.7.0` and `nota2md` owns the link. The new
 > `nota2md.snapshot_links` links a snapshot to a DOF note with a ladder of named rules, one rule
-> per issue; the first and strictest is `unique_same_day_title`, and every link records the rule
-> that made it and the note's title. `scripts/link_scjn_snapshots.py` runs the ladder offline over
-> the five SCJN collections and writes one link file per collection and a report. The link files
+> per issue; the first and strictest is `unique_same_day_title`, the second `unique_same_day_text`
+> (it reads the full text of a day's notes), and every link records the rule that made it and the
+> note's title. `scripts/link_scjn_snapshots.py` runs the ladder over the five SCJN collections
+> (offline with `--no-fetch`; it otherwise fetches note texts for `laws`) and writes one link file
+> per collection and a report. The link files
 > are destined for a `scjn-dof-links` release of this repository that does not exist yet.
 > `legal_provisions` reads the `leyes` link file, and with no file it answers from the DOF, silently:
 > `source="auto"` answers differently than 0.5.x did, hence a minor step. `nota2md.linking` and
@@ -376,12 +378,15 @@ corpus this way never holds more than one law in memory.
 #### The link between a snapshot and its DOF note
 
 A `codNota` is a DOF concept, so the link lives here, in `nota2md.snapshot_links`, and not in
-`scjn`. A snapshot is linked by a ladder of named rules, one rule per issue; today there is one,
-`unique_same_day_title`: *A snapshot is linked to a DOF note when that note was published on the
+`scjn`. A snapshot is linked by a ladder of named rules, one rule per issue; today there are two.
+Rule 1, `unique_same_day_title`: *A snapshot is linked to a DOF note when that note was published on the
 snapshot's `fecha_publicacion`, its title contains the instrument's name, it is the only note of
-that day whose title does, and the instrument has no other snapshot dated that day.* Every
+that day whose title does, and the instrument has no other snapshot dated that day.* Rule 2,
+`unique_same_day_text`, is for the notes whose title never names the law (an amount update
+published in a "Resolución Miscelánea Fiscal"): *A snapshot that no title names is linked to a DOF note when no title of that day opens with DECRETO or LEY, the full text of every note of that day is at hand, and exactly one of those texts contains the instrument's name.* Every
 snapshot gets exactly one reason, linked or not: `linked`, `date_not_in_titles`,
-`no_title_names_it`, `several_titles_name_it` or `same_day_snapshots`. A link records its rule, its
+`no_title_names_it`, `several_titles_name_it`, `same_day_snapshots`, `no_text_cites_it` or
+`several_texts_cite_it`. A link records its rule, its
 `codNota` and the note's title; an unlinked snapshot records its candidates.
 
 The links are one gzip JSON per SCJN collection (`leyes`, `reglamentos`, `lineamientos`,
@@ -677,10 +682,13 @@ its assets.
 Four scripts live here because what they produce or read is this package's own:
 
 - `scripts/link_scjn_snapshots.py` runs the ladder of `nota2md.snapshot_links` over the five cached
-  SCJN collections (`laws`, `regulations`, `guidelines`, `treaties`, `bylaws`), offline, and writes
+  SCJN collections (`laws`, `regulations`, `guidelines`, `treaties`, `bylaws`) and writes
   one `<collection>.json.gz` link file per collection and a `REPORT.md` (a summary table, the
-  instruments with the most unlinked snapshots, and seeded samples of linked and unlinked
-  snapshots). `--install` also copies the files into the link store `legal_provisions` reads.
+  instruments with the most unlinked snapshots, seeded samples of linked and unlinked
+  snapshots, and every link of rule 2). It reaches the network only to fetch the texts of the notes
+  rule 2 needs (for `laws` unless `--text-collection` adds others), cached under
+  `<outdir>/notes/`; `--no-fetch` keeps it offline, `--max-fetch-seconds N` bounds the fetching.
+  `--install` also copies the files into the link store `legal_provisions` reads.
 - `scripts/enlaza_scjn_legislacion.py` (the legacy linker, `nota2md.linking`) matches every SCJN snapshot a crawl downloaded to the DOF
   `codNota` that published it (`nota2md.linking`), writing one `indice.json` per law. It is step 4
   of `scjn`'s crawl process, run against that repository's crawl workspace (`--outdir`); a
@@ -720,9 +728,9 @@ wheel for macOS x86_64).
 | `test_html_converter.py` | the HTML-to-Markdown converter |
 | `test_leyes.py` | `reconstruct_legal_provisions` |
 | `test_leyes_44.py` | reconstruction against the reference laws (network) |
-| `test_link_scjn_snapshots.py` | `scripts/link_scjn_snapshots.py`: the core, the report, a whole offline run |
+| `test_link_scjn_snapshots.py` | `scripts/link_scjn_snapshots.py`: the core, the note-text cache, the report, whole runs (fetcher injected) |
 | `test_linking.py` | the legacy linker (`nota2md.linking`) |
-| `test_snapshot_links.py` | `nota2md.snapshot_links`: rule 1, the link store, the `codNota` lookup |
+| `test_snapshot_links.py` | `nota2md.snapshot_links`: rules 1 and 2, the link store, the `codNota` lookup |
 | `test_packaging.py` | `[tool.uv] cache-keys` lists `nota2md/__init__.py`, where the dynamic version lives |
 
 Shared helpers live in `tests/conftest.py`, one definition each. After merging or deleting tests,

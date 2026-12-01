@@ -11,18 +11,31 @@ package itself does. Everything they write goes under the gitignored
 ## `link_scjn_snapshots.py`: the ladder over the five collections
 
 Runs the ladder of `nota2md.snapshot_links` ([Linking](linking.qmd)) over the
-five cached SCJN collections, offline, and writes one `<collection>.json.gz`
-link file per collection and a `REPORT.md` into `--outdir` (default
-`scripts/scjn/links`): a table of reasons per collection, the instruments with
-the most unlinked snapshots, and seeded samples of linked and unlinked
-snapshots. It reads the `scjn` caches (`scjn download --all`) and the
-`notas-archivo` cache (`nota2md download gazette-metadata`) and downloads
-nothing; a missing cache ends the run with exit status 2 and the command that
-fills it.
+five cached SCJN collections and writes one `<collection>.json.gz` link file per
+collection and a `REPORT.md` into `--outdir` (default `scripts/scjn/links`): a
+table of reasons per collection, every link rule 2 made, every
+`several_texts_cite_it` snapshot, the instruments with the most unlinked
+snapshots, and seeded samples of linked and unlinked snapshots. It reads the
+`scjn` caches (`scjn download --all`) and the `notas-archivo` cache
+(`nota2md download gazette-metadata`) and downloads no dataset; a missing cache
+ends the run with exit status 2 and the command that fills it.
+
+The one thing it fetches from the network is the full text of some DOF notes,
+for rule 2. After rule 1, the days that need them are those on which a snapshot
+of a `--text-collection` (`laws` unless others are named) has `no_title_names_it`
+and no title opens with DECRETO or LEY; every note of those days is fetched with
+`get_document` (SIDOF, the DOF website as fallback) and cached under
+`<outdir>/notes/`, one file per `codNota`, with an empty `<codNota>.empty` marker
+for a note with no digital text. A failed fetch is counted and not cached, so a
+rerun fetches only what is missing. For all the laws this is about 3,500 notes,
+close to an hour: `--max-fetch-seconds N` stops fetching after N seconds and
+links with the days that are complete, and `--no-fetch` uses only the cache, no
+network at all.
 
 ```bash
 ./scripts/link_scjn_snapshots.py --outdir scripts/scjn/links
-./scripts/link_scjn_snapshots.py --collection laws --instrument lfca --sample 10
+./scripts/link_scjn_snapshots.py --collection laws --instrument lih --max-fetch-seconds 420
+./scripts/link_scjn_snapshots.py --no-fetch       # offline: rule 1 plus whatever notes/ holds
 ./scripts/link_scjn_snapshots.py --install        # also fill the local link store
 ```
 

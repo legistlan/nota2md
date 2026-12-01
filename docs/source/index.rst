@@ -242,10 +242,13 @@ snapshots on one hand, DOF titles on the other — so it lives here rather
 than in :py:mod:`scjn` (which holds SCJN data only): a ``codNota`` is a DOF
 concept. A snapshot is linked by a ladder of named rules, one rule per issue,
 each link records the rule that made it and the note's title, and every
-snapshot is kept with the reason it was or was not linked. There is one rule
-today, rule 1, the strictest; ``scripts/link_scjn_snapshots.py`` runs it
-offline over the five SCJN collections and writes the link files and a report
-a person reviews before the next rule is planned. The files live under
+snapshot is kept with the reason it was or was not linked. There are two rules
+today: rule 1, the strictest, reads titles only; rule 2 is for the notes whose
+title never names the law and reads the full text of a day's notes.
+``scripts/link_scjn_snapshots.py`` runs them over the five SCJN collections
+(offline with ``--no-fetch``; otherwise it fetches note texts, for ``laws``) and
+writes the link files and a report a person reviews before the next rule is
+planned. The files live under
 :py:data:`nota2md.cache.CACHE_DIR` ``/scjn-dof-links/`` and are read back by
 :py:func:`~nota2md.snapshot_links.localiza_codNota`, the lookup
 :py:func:`~nota2md.builder.legal_provisions` makes on every ``source="auto"``
@@ -272,6 +275,33 @@ instrument links nothing):
 >>> link = link_instrument("Ley del Libro", [snapshot], day)[0]
 >>> link.codNota, link.rule, link.reason, link.candidates
 (None, None, 'several_titles_name_it', [11, 12])
+
+Rule 2 reads the text of every note of the day, which travels on the records as
+a ``"texto"`` key. On a day shaped like a Miscelánea publication (no title opens
+with DECRETO or LEY, none names the law), the one note whose text cites the
+instrument is the link; two citing notes are not linked, and no citing note is
+not linked either. A day whose records lack a ``"texto"`` is left to rule 1:
+
+>>> day = {"28-12-2025": [
+...     {"codNota": 1, "titulo": "Resolución Miscelánea Fiscal para 2026", "texto": "sin citas"},
+...     {"codNota": 2, "titulo": "Anexos 4, 5 y 6 de la Resolución Miscelánea Fiscal",
+...      "texto": "conforme al Código Fiscal de la Federación"},
+...     {"codNota": 3, "titulo": "AVISO", "texto": None},
+... ]}
+>>> snapshot = {"archivo": "28-12-2025.md", "fecha_publicacion": "28-12-2025"}
+>>> link = link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0]
+>>> link.codNota, link.rule, link.reason, link.titulo
+(2, 'unique_same_day_text', 'linked', 'Anexos 4, 5 y 6 de la Resolución Miscelánea Fiscal')
+>>> day["28-12-2025"][0]["texto"] = "también cita el Código Fiscal de la Federación"
+>>> link = link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0]
+>>> link.codNota, link.reason, link.candidates
+(None, 'several_texts_cite_it', [1, 2])
+>>> day["28-12-2025"][0]["texto"] = day["28-12-2025"][1]["texto"] = "nada"
+>>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
+'no_text_cites_it'
+>>> del day["28-12-2025"][0]["texto"]
+>>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
+'no_title_names_it'
 
 .. automodule:: nota2md.snapshot_links
    :members:
