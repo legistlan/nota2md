@@ -571,3 +571,58 @@ class TestRuleTwoInARun(unittest.TestCase):
         self.assertEqual(snap_["reason"], sl.REASON_SEVERAL_TEXTS_CITE_IT)
         self.assertEqual(snap_["candidates"], [5777218, 5777219])
         self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_text"])
+
+
+class TestDefaultFetcher(unittest.TestCase):
+    """Review fix-2: a SIDOF record with no `cadenaContenido` key (the large
+    Miscelanea notes, which carry `existeDoc`/`existePdf` only) is a note with no
+    digital text, not a failed fetch."""
+
+    RECORD_WITHOUT_TEXT = {"codNota": "5466840", "titulo": "Resolución Miscelánea Fiscal",
+                           "existeDoc": "S", "existePdf": "S", "existeImagen": "S",
+                           "tamanioContenido": "11"}
+
+    def fetch(self, record):
+        with patch("nota2md.builder.get_document", return_value=record) as mock_get:
+            return script.default_fetcher(5466840, dt.date(2016, 12, 23)), mock_get
+
+    def test_a_record_without_the_key_is_no_digital_text(self):
+        text, mock_get = self.fetch(dict(self.RECORD_WITHOUT_TEXT))
+
+        self.assertIsNone(text)
+        mock_get.assert_called_once_with(5466840, fecha=dt.date(2016, 12, 23))
+
+    def test_none_and_empty_are_no_digital_text_and_a_text_is_returned(self):
+        self.assertIsNone(self.fetch({"cadenaContenido": None})[0])
+        self.assertIsNone(self.fetch({"cadenaContenido": ""})[0])
+        self.assertEqual(self.fetch({"cadenaContenido": "Texto"})[0], "Texto")
+
+    def test_a_real_failure_still_raises(self):
+        with patch("nota2md.builder.get_document", side_effect=OSError("timeout")):
+            with self.assertRaises(OSError):
+                script.default_fetcher(1, dt.date(2016, 12, 23))
+
+    def test_through_load_texts_the_note_is_cached_as_no_text_and_the_day_completes(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(tmp))
+        titles = {"23-12-2016": [_rec(5466839, "AVISO"), _rec(5466840, "Resolución Miscelánea Fiscal")]}
+
+        def get_document(cod_nota, fecha=None):
+            if cod_nota == 5466840:
+                return dict(self.RECORD_WITHOUT_TEXT)
+            return {"codNota": str(cod_nota), "cadenaContenido": "texto"}
+
+        with patch("nota2md.builder.get_document", side_effect=get_document) as mock_get:
+            texts, stats = script.load_texts(
+                ["23-12-2016"], titles, tmp / "notes", script.default_fetcher)
+            self.assertEqual(texts, {5466839: "texto", 5466840: None})
+            self.assertEqual((stats.failed, stats.no_text, stats.fetched), (0, 1, 2))
+            self.assertEqual((stats.complete_days, stats.pending_days), (1, 0))
+            self.assertTrue((tmp / "notes" / "5466840.empty").is_file())
+
+            mock_get.reset_mock()
+            texts, stats = script.load_texts(
+                ["23-12-2016"], titles, tmp / "notes", script.default_fetcher)
+            mock_get.assert_not_called()
+            self.assertEqual((stats.cached, stats.fetched, stats.no_text, stats.complete_days),
+                             (2, 0, 1, 1))

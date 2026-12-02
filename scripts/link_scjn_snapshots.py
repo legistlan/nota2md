@@ -294,10 +294,21 @@ def write_cached_text(notes_dir: Path, cod_nota: int, text: str | None) -> None:
 
 def default_fetcher(cod_nota: int, fecha: dt.date) -> str | None:
     """A note's Markdown through `nota2md.builder.get_document` (SIDOF, the DOF
-    website as fallback; the network), ``None`` when it has no digital text."""
+    website as fallback; the network), ``None`` when it has no digital text.
+
+    "No digital text" is a `cadenaContenido` that is absent, ``None`` or empty.
+    The absent case is measured, not hypothetical: SIDOF has a record for the
+    very large "Resolución Miscelánea Fiscal" notes (codNota 5466840, 5583033,
+    5583035) that carries `existeDoc`/`existePdf` and no `cadenaContenido` key at
+    all, and `get_document` returns it untouched. Such a note is a successful
+    fetch with nothing to cite, so `load_texts` caches it with the "no digital
+    text" marker; a real failure (an HTTP error, a timeout, a note neither
+    source has) still raises and is still a failed, uncached fetch. This is a
+    review fix (fix-2) found after the fact: do not turn it back into
+    ``["cadenaContenido"]``, which raised `KeyError` on every run for those notes."""
     from nota2md.builder import get_document
 
-    return get_document(cod_nota, fecha=fecha)["cadenaContenido"]
+    return get_document(cod_nota, fecha=fecha).get("cadenaContenido") or None
 
 
 def load_texts(
