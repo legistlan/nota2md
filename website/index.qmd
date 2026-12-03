@@ -74,7 +74,7 @@ two ways to call it, [Sources](pages/sources.qmd) for how a note's text is
 chosen and cut, [Linking](pages/linking.qmd) for how a snapshot gets its
 `codNota`, [Reconstruction](pages/reconstruction.qmd) for the replay of a law's
 decrees, [Releases](pages/releases.qmd) for the data it reads, and
-[Scripts](pages/scripts.qmd) for the four scripts that maintain the corpus'
+[Scripts](pages/scripts.qmd) for the five scripts that maintain the corpus'
 DOF side. Extending the package itself is documented separately, on the
 [developer docs](https://legistlan.github.io/nota2md/dev/).
 

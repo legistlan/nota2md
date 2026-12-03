@@ -681,7 +681,7 @@ its assets.
 
 ## The scripts
 
-Four scripts live here because what they produce or read is this package's own:
+Five scripts live here because what they produce or read is this package's own:
 
 - `scripts/link_scjn_snapshots.py` runs the ladder of `nota2md.snapshot_links` over the five cached
   SCJN collections (`laws`, `regulations`, `guidelines`, `treaties`, `bylaws`) and writes
@@ -692,6 +692,12 @@ Four scripts live here because what they produce or read is this package's own:
   `<outdir>/notes/`, the DECRETO and LEY notes first; `--decree-texts-only` fetches only those,
   `--no-fetch` keeps it offline, `--max-fetch-seconds N` bounds the fetching.
   `--install` also copies the files into the link store `legal_provisions` reads.
+- `scripts/diagnose_unlinked_snapshots.py` says why the rules left snapshots unlinked (by default
+  `no_text_cites_it`). Offline, it links nothing: it matches each instrument's name approximately in
+  the day's titles and cached texts, decides one cause per snapshot (a renamed law or wording variant,
+  an acronym, a partial match, no match, or a day with no digital text) and writes `FOLLOWUP.md` (counts,
+  the name variants found, the options to link them with their reach) and `followup.csv` for manual
+  follow-up, whose `verified_codNota` and `comment` columns survive a rerun.
 - `scripts/enlaza_scjn_legislacion.py` (the legacy linker, `nota2md.linking`) matches every SCJN snapshot a crawl downloaded to the DOF
   `codNota` that published it (`nota2md.linking`), writing one `indice.json` per law. It is step 4
   of `scjn`'s crawl process, run against that repository's crawl workspace (`--outdir`); a

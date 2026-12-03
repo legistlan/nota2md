@@ -2,7 +2,7 @@
 title: "Scripts"
 ---
 
-Four scripts live in `scripts/` because what they produce or read is this
+Five scripts live in `scripts/` because what they produce or read is this
 package's own. They import `nota2md` from the repository root, so a clone runs
 them without `pip install -e .`, and `scjn` and `dofjson` from PyPI, as the
 package itself does. Everything they write goes under the gitignored
@@ -52,6 +52,45 @@ all.
 `--collection` (`laws`, `regulations`, `guidelines`, `treaties`, `bylaws`) and
 `--instrument` narrow the run, `--sample` and `--seed` set the report's samples,
 `--scjn-cache-dir` and `--dof-cache-dir` point at other caches.
+
+## `diagnose_unlinked_snapshots.py`: why a snapshot is unlinked
+
+Links nothing and changes no rule: it is the evidence the next rule is planned
+from. For every snapshot of `<outdir>/<collection>.json.gz` with one of the
+`--reason`s (default `no_text_cites_it`: no note of the day contains the
+instrument's name word for word) it looks for the name *approximately* in the
+titles and in the texts of the day's notes, with token-level `difflib` matching
+(no new dependency), to find out whether the law was renamed, is cited by a
+nickname or an acronym, or is called by other words. It is offline: it reads the
+link file, the note texts cached by `link_scjn_snapshots.py` under
+`<outdir>/notes/` and the DOF titles, and cannot fetch anything.
+
+Each snapshot gets one cause, decided in this order: `day_without_digital_text`
+(no note of the day has text, so only titles can be examined), `near_match` (best
+score 0.85 or more: a renamed law or a wording variant), `acronym_only` (the
+acronym of the name is found), `partial_match` (0.6 to 0.85: an older, shorter or
+different name that needs a person) and `no_match`. It writes two files into
+`--outdir`:
+
+- `FOLLOWUP.md`: counts by cause and by instrument; the name variants found per
+  instrument, the candidate historical names a person confirms; the options to
+  link these snapshots (a reviewed table of names and acronyms, a rule accepting
+  an approximate match when exactly one note reaches it, title variants or OCR for
+  days with no digital text, or resolving by hand), each with the number of
+  snapshots it could reach and its risk, none implemented; and a table per
+  instrument with the best candidates of every snapshot.
+- `followup.csv`: one row per snapshot. `verified_codNota` and `comment` are the
+  person's: on a rerun they are carried over by collection, instrument and file
+  and never overwritten, and a snapshot that is linked now keeps its row, at the
+  end, marked `no_longer_unlinked`.
+
+```bash
+./scripts/diagnose_unlinked_snapshots.py --outdir scripts/scjn/links
+./scripts/diagnose_unlinked_snapshots.py --instrument lgamvlv --instrument lfisan
+```
+
+`--collection`, `--reason` and `--instrument` narrow the run (all repeatable) and
+`--dof-cache-dir` points at another titles cache.
 
 ## `enlaza_scjn_legislacion.py`: the legacy linker, DOF side of a crawl
 

@@ -111,7 +111,7 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
 
 ## The scripts
 
-`scripts/` holds the four scripts whose output or input is this package's own. They import
+`scripts/` holds the five scripts whose output or input is this package's own. They import
 `nota2md` from the repository root and `scjn`/`dofjson` from PyPI; what they write goes under the
 gitignored `scripts/scjn/` or `--outdir`. A human runs every publish step.
 
@@ -126,6 +126,15 @@ gitignored `scripts/scjn/` or `--outdir`. A human runs every publish step.
   every day a snapshot no title names (rule 2); (b) every note of every day still unlinked (rule 3).
   `--decree-texts-only` fetches tier (a) only and reads tier (b) from the cache; `--no-fetch` keeps
   it offline; `--max-fetch-seconds` bounds the whole fetching.
+- `diagnose_unlinked_snapshots.py` says why the rules left snapshots unlinked (by default the
+  `no_text_cites_it` ones). Offline, stdlib `difflib` only, it links nothing and changes no rule: it
+  reads `<outdir>/<coleccion>.json.gz`, the note texts under `<outdir>/notes/` and the DOF titles, and
+  matches each instrument's name approximately (token-level `SequenceMatcher`) in the day's titles and
+  texts. It decides one cause per snapshot (`day_without_digital_text`, `near_match`,
+  `acronym_only`, `partial_match`, `no_match`) and writes `FOLLOWUP.md` (counts, the name variants
+  found per instrument, the options to link them with their reach, one table per instrument) and
+  `followup.csv`, whose `verified_codNota` and `comment` columns are a person's and survive a rerun.
+  Its output is the evidence a rule is planned from; the options are not implemented.
 - `enlaza_scjn_legislacion.py` (the legacy linker) is step 4 of `scjn`'s crawl process (that repository's
   `fetch_scjn_legislacion.py` crawls, its packaging scripts build the release): it links every
   snapshot of a crawled law to its `codNota` and writes `indice.json` per law, saving the DOF
