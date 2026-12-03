@@ -29,8 +29,11 @@ is dated on are kept in memory); and it runs `nota2md.snapshot_links
   (with a column saying whether the linked note's title opens with DECRETO or
   LEY), and (f) every snapshot left with `several_decree_texts_cite_it` or
   `several_texts_cite_it`, since all are few and a person must read them all;
-  and two lines of how many days needed note texts and how many are complete.
-  Table (a) is also the last thing printed.
+  two lines of how many days needed note texts and how many are complete; and, per
+  collection, (g) every outcome counted before and from 02-01-1973, the first day the
+  DOF has digital text (a snapshot dated earlier that no title names ends
+  `before_digital_text`, and nothing is fetched for its day). Table (a) is also the
+  last thing printed.
 
 Rules 2 and 3 need the full text of notes, in two tiers fetched in this order
 (for the ``--text-collection``s, default ``laws`` only), the ladder running
@@ -68,6 +71,7 @@ import random
 import shutil
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -262,14 +266,15 @@ def needed_days(results: dict[str, CollectionResult], text_collections: list[str
                 reasons: tuple[str, ...]) -> list[str]:
     """The days (``DD-MM-YYYY``, oldest first) on which a snapshot of one of
     `text_collections` has one of `reasons`: the days whose notes' texts a text
-    rule could still use."""
+    rule could still use. A day before `DIGITAL_TEXT_START` is never one: the DOF
+    has no digital text then, and nothing is fetched for it."""
     days = set()
     for coleccion in text_collections:
         result = results.get(coleccion)
         if result is None:
             continue
         for _, _, link in _all_snapshots(result):
-            if link.reason in reasons:
+            if link.reason in reasons and _day_key(link.fecha_publicacion) >= sl.DIGITAL_TEXT_START:
                 days.add(link.fecha_publicacion)
     return sorted(days, key=_day_key)
 
@@ -518,6 +523,26 @@ def unlinked_sample_table(
     return "\n".join(lines)
 
 
+def date_split_table(result: CollectionResult) -> str:
+    """Every outcome of the collection (linked by each rule, each reason it was
+    not linked) counted in two columns, before `DIGITAL_TEXT_START` and from it,
+    with totals."""
+    before = Counter()
+    since = Counter()
+    for _, _, link in _all_snapshots(result):
+        outcome = f"linked by `{link.rule}`" if link.codNota is not None else f"`{link.reason}`"
+        side = before if _day_key(link.fecha_publicacion) < sl.DIGITAL_TEXT_START else since
+        side[outcome] += 1
+    rules = [r for r in sl.rule_names() if r != "before_digital_text"]
+    outcomes = [f"linked by `{r}`" for r in rules] + [f"`{r}`" for r in REASONS if r != sl.REASON_LINKED]
+    start = sl.DIGITAL_TEXT_START.strftime("%d-%m-%Y")
+    lines = [f"| outcome | before {start} | from {start} |", "|---|---|---|"]
+    for outcome in outcomes:
+        lines.append(f"| {outcome} | {before.get(outcome, 0)} | {since.get(outcome, 0)} |")
+    lines.append(f"| **total** | {sum(before.values())} | {sum(since.values())} |")
+    return "\n".join(lines)
+
+
 def _stats_line(label: str, stats: TextStats) -> str:
     line = (f"{label}: {stats.needed_days} days needed them, {stats.complete_days} "
             f"are complete ({stats.pending_days} pending); {stats.notes} notes in those days, "
@@ -637,6 +662,12 @@ def build_report(
     for coleccion, result in results.items():
         out += ["", f"## {coleccion}", "", f"### (b) Instruments with the most unlinked snapshots", "",
                 top_unlinked_table(result), "",
+                f"### (g) Outcomes before and from {sl.DIGITAL_TEXT_START.strftime('%d-%m-%Y')}", "",
+                "The DOF has no digital text before that date (measured on `existeHtml`: two stray "
+                "notes before it, 86.9% of the notes of 1973, complete from 1999), so no rule that "
+                "reads text can apply to the earlier snapshots: they end `before_digital_text` "
+                "unless a title names the instrument.", "",
+                date_split_table(result), "",
                 f"### (c) {sample} linked snapshots, to check by eye", "",
                 linked_sample_table(result, sample, seed)]
         for reason in REASONS:

@@ -22,7 +22,10 @@ or LEY (a decree that reforms many laws at once names them in its text, not in
 its title); rule 3, `RULE_UNIQUE_SAME_DAY_TEXT`, the text of every note of the
 day (an amount update published in a "Resolución Miscelánea Fiscal"). An
 absent link is worth more than a wrong one, and the report says what that
-strictness costs.
+strictness costs. Between rule 1 and rule 2 sits a gate, `before_digital_text`:
+the DOF has no digital text before `DIGITAL_TEXT_START`, so a snapshot dated
+earlier that no title names ends there, final, and no rule that reads text is
+tried on it.
 
 **The store.** One gzip JSON per SCJN collection, ``<coleccion>.json.gz``, with
 every snapshot listed, linked or not (`write_links`, `read_links`), under
@@ -37,6 +40,7 @@ Nothing here touches the network, and nothing here imports the first linker
 (`nota2md.linking`), which stays as it was until the ladder replaces it.
 """
 
+import datetime as dt
 import gzip
 import json
 import unicodedata
@@ -59,6 +63,9 @@ REASON_DATE_NOT_IN_TITLES = "date_not_in_titles"
 REASON_NO_TITLE_NAMES_IT = "no_title_names_it"
 REASON_SEVERAL_TITLES_NAME_IT = "several_titles_name_it"
 REASON_SAME_DAY_SNAPSHOTS = "same_day_snapshots"
+#: No title names the instrument and the snapshot is dated before the DOF has
+#: digital text, so no rule that reads text can apply. Final.
+REASON_BEFORE_DIGITAL_TEXT = "before_digital_text"
 #: Rule 2 applied (the day has DECRETO or LEY notes and all their texts are at
 #: hand) and none of them, or more than one, cites the instrument. Several is
 #: final; none sends the snapshot on to rule 3.
@@ -76,11 +83,22 @@ REASONS = (
     REASON_NO_TITLE_NAMES_IT,
     REASON_SEVERAL_TITLES_NAME_IT,
     REASON_SAME_DAY_SNAPSHOTS,
+    REASON_BEFORE_DIGITAL_TEXT,
     REASON_NO_DECREE_TEXT_CITES_IT,
     REASON_SEVERAL_DECREE_TEXTS_CITE_IT,
     REASON_NO_TEXT_CITES_IT,
     REASON_SEVERAL_TEXTS_CITE_IT,
 )
+
+#: The first day the DOF has digital text. Measured on the whole `notas-archivo`
+#: cache with each titled note's `existeHtml` flag: two stray notes in
+#: 1917-1972 carry it; 1973 has 86.9% (4,198 of 4,829 notes), and its first days
+#: are 02-01-1973 (4 of 4), 03-01-1973 (1 of 1), 04-01-1973 (5 of 6) and
+#: 05-01-1973 (59 of 59); 1976 is the worst later year (57.3%), 1987 has 71.6%,
+#: 1990-1998 are 96% to 99.5%, and 1999 on is 100%. So the text exists from here,
+#: is incomplete until 1998 and complete from 1999 ("pre-1999" is the year the
+#: coverage reaches 100%, not where the text starts).
+DIGITAL_TEXT_START = dt.date(1973, 1, 2)
 
 #: The five SCJN collections a link file can be written for.
 COLLECTIONS = ("leyes", "reglamentos", "lineamientos", "tratados", "estatutos")
@@ -232,6 +250,31 @@ def _text_link(snapshot: dict, records: list[dict], candidates: list[int], rule:
     return link
 
 
+def before_digital_text(
+    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
+) -> SnapshotLink | None:
+    """The gate between rule 1 and rule 2 (not a linking rule): a snapshot that
+    rule 1 left with `REASON_NO_TITLE_NAMES_IT` and whose `fecha_publicacion` is
+    before `DIGITAL_TEXT_START` ends `REASON_BEFORE_DIGITAL_TEXT`, whether or not
+    texts were supplied and even if one cites the instrument. The result is
+    final: rules 2 and 3 only act on `no_title_names_it` and
+    `no_decree_text_cites_it`, so they never see it. Returns ``None`` (does not
+    apply) for every other record, which is how a snapshot before 1973 that a
+    title names stays linked by rule 1."""
+    if previous is None or previous.reason != REASON_NO_TITLE_NAMES_IT:
+        return None
+    try:
+        day = dt.datetime.strptime(snapshot["fecha_publicacion"], "%d-%m-%Y").date()
+    except ValueError:
+        return None
+    if day >= DIGITAL_TEXT_START:
+        return None
+    return SnapshotLink(
+        archivo=snapshot["archivo"], fecha_publicacion=snapshot["fecha_publicacion"],
+        candidates=list(previous.candidates), reason=REASON_BEFORE_DIGITAL_TEXT,
+    )
+
+
 def unique_same_day_decree_text(
     nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
 ) -> SnapshotLink | None:
@@ -243,7 +286,9 @@ def unique_same_day_decree_text(
     The text travels on the day's `records` as an optional ``"texto"`` key,
     the note's Markdown (``None`` or ``""`` means the note has no digital
     text and cites nothing); only the DECRETO and LEY notes need one here.
-    Returns ``None``, "does not apply, the previous record stands", unless
+    Tried only on a snapshot dated on or after `DIGITAL_TEXT_START` (the
+    `before_digital_text` gate stops the earlier ones). Returns ``None``, "does
+    not apply, the previous record stands", unless
     `previous` is the record rule 1 left with `REASON_NO_TITLE_NAMES_IT`, the day
     has at least one note whose title opens with DECRETO or LEY
     (`opens_with_decreto_or_ley`) and each of them carries ``"texto"``. When it
@@ -273,7 +318,8 @@ def unique_same_day_text(
     note when the full text of every note of that day is at hand and exactly
     one of those texts contains the instrument's name.
 
-    Works on every day, with or without a decree, so the note it links may not
+    Tried only on a snapshot dated on or after `DIGITAL_TEXT_START`. Works on
+    every day, with or without a decree, so the note it links may not
     be a decree at all (the report says which). Returns ``None``, "does not
     apply, the previous record stands", unless `previous` carries
     `REASON_NO_TITLE_NAMES_IT` or `REASON_NO_DECREE_TEXT_CITES_IT` (never
@@ -306,8 +352,12 @@ def unique_same_day_text(
 #: stands. Rules 2 and 3 each look at `previous.reason` to decide whether they
 #: apply, which is how a final reason (`several_decree_texts_cite_it`) keeps rule
 #: 3 away and how a day whose full texts were not fetched keeps the reason rule 2
-#: left. A later issue adds a rule by appending one function here.
-RULES = (unique_same_day_title, unique_same_day_decree_text, unique_same_day_text)
+#: left. `before_digital_text` is a gate, not a linking rule: the plainest way to
+#: end a snapshot with a final reason inside this structure is one more function
+#: of the same shape, placed after rule 1 and before the rules that read text,
+#: which then never see its result. A later issue adds a rule by appending one
+#: function here.
+RULES = (unique_same_day_title, before_digital_text, unique_same_day_decree_text, unique_same_day_text)
 
 
 def link_instrument(

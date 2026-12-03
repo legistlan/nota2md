@@ -6,7 +6,9 @@ write a document a person can work through by hand.
 It links nothing and changes no rule. For every snapshot of the link file
 (``<outdir>/<coleccion>.json.gz``, written by `scripts/link_scjn_snapshots.py`)
 whose reason is one of ``--reason`` (default `no_text_cites_it`: no note of the
-day contains the instrument's `nombre` word for word), it looks for the
+day contains the instrument's `nombre` word for word, and `before_digital_text`:
+the snapshot is dated before 02-01-1973, when the DOF has no digital text, so
+only titles can be examined), it looks for the
 instrument's name *approximately* in the titles and in the texts of the day's
 notes, to find out whether the law was renamed, is cited by a nickname or an
 acronym, or is called by other words. Offline: it reads the link file, the
@@ -18,7 +20,7 @@ no digital text or not cached; the best approximate match of the name in the
 titles and in the texts, with its score, the phrase as it reads in the note and
 the note's title; the acronym of the name and the notes that contain it; how
 many notes reach each score band) and decides one cause, in this order:
-`day_without_digital_text`, `near_match`, `acronym_only`, `partial_match`,
+`before_digital_text` (from the reason), `day_without_digital_text`, `near_match`, `acronym_only`, `partial_match`,
 `no_match`. It writes, into ``--outdir``:
 
 * ``FOLLOWUP.md``: counts by cause and by instrument; the name variants found
@@ -82,13 +84,21 @@ linker = _load_link_script()
 
 DEFAULT_OUTDIR = linker.DEFAULT_OUTDIR
 
-#: The causes, in the order they are decided.
+#: The reasons diagnosed when `--reason` is not given.
+DEFAULT_REASONS = (sl.REASON_NO_TEXT_CITES_IT, sl.REASON_BEFORE_DIGITAL_TEXT)
+
+#: The causes, in the order they are decided. `before_digital_text` comes from
+#: the snapshot's own reason (the DOF has no digital text before
+#: `sl.DIGITAL_TEXT_START`, 02-01-1973): title evidence only, as for
+#: `day_without_digital_text`, which stays for a day from 1973 on whose notes all
+#: lack text.
+CAUSE_BEFORE_DIGITAL_TEXT = "before_digital_text"
 CAUSE_DAY_WITHOUT_TEXT = "day_without_digital_text"
 CAUSE_NEAR_MATCH = "near_match"
 CAUSE_ACRONYM_ONLY = "acronym_only"
 CAUSE_PARTIAL_MATCH = "partial_match"
 CAUSE_NO_MATCH = "no_match"
-CAUSES = (CAUSE_DAY_WITHOUT_TEXT, CAUSE_NEAR_MATCH, CAUSE_ACRONYM_ONLY,
+CAUSES = (CAUSE_BEFORE_DIGITAL_TEXT, CAUSE_DAY_WITHOUT_TEXT, CAUSE_NEAR_MATCH, CAUSE_ACRONYM_ONLY,
           CAUSE_PARTIAL_MATCH, CAUSE_NO_MATCH)
 #: Marks a kept row of followup.csv whose snapshot is linked now.
 CAUSE_NO_LONGER_UNLINKED = "no_longer_unlinked"
@@ -327,10 +337,12 @@ class Diagnosis:
         return self.best.score if self.best else 0.0
 
 
-def diagnose_snapshot(nombre: str, day) -> Diagnosis:
+def diagnose_snapshot(nombre: str, day, reason: str | None = None) -> Diagnosis:
     """The diagnosis of one snapshot of the instrument `nombre`; `day` is the
     list of the day's ``{"codNota", "titulo", "texto"?}`` records, or what
-    `prepare_day` returned for them."""
+    `prepare_day` returned for them. `reason` is the snapshot's reason in the
+    link file: `before_digital_text` makes that the cause (the evidence is still
+    gathered, titles only in practice since no text is fetched for those days)."""
     notes = day if day and isinstance(day[0], PreparedNote) else prepare_day(day)
     name = name_tokens(nombre)
     acronym = acronym_of(nombre)
@@ -365,7 +377,8 @@ def diagnose_snapshot(nombre: str, day) -> Diagnosis:
     diagnosis.text_candidates = text_candidates[:TOP_TEXT_CANDIDATES]
     diagnosis.notes_high = sum(1 for s in per_note_best.values() if s >= BAND_HIGH)
     diagnosis.notes_mid = sum(1 for s in per_note_best.values() if VARIANT_MIN <= s < BAND_HIGH)
-    diagnosis.cause = decide_cause(diagnosis)
+    diagnosis.cause = (CAUSE_BEFORE_DIGITAL_TEXT if reason == sl.REASON_BEFORE_DIGITAL_TEXT
+                       else decide_cause(diagnosis))
     return diagnosis
 
 
@@ -420,7 +433,7 @@ def diagnose_all(targets: list[dict], titles_by_date: dict, notes_dir: Path,
         for target in group:
             items.append(Item(
                 target["coleccion"], target["instrumento"], target["nombre"], target["archivo"],
-                day, target["reason"], diagnose_snapshot(target["nombre"], prepared)))
+                day, target["reason"], diagnose_snapshot(target["nombre"], prepared, target["reason"])))
         if done % 25 == 0 or done == len(by_day):
             log(f"  diagnosed {len(items)} snapshots, {done}/{len(by_day)} days")
     items.sort(key=lambda i: (sl.COLLECTIONS.index(i.coleccion), _key_order(i.instrumento),
@@ -470,12 +483,13 @@ class Reach:
 def option_reach(items: list[Item]) -> Reach:
     """A: snapshots whose instrument has a variant (`name_variants`) plus the
     `acronym_only` ones; B: `near_match` with exactly one note at BAND_HIGH or
-    more; C: `day_without_digital_text`; D: `no_match`."""
+    more; C: `before_digital_text` and `day_without_digital_text` (no digital text
+    to read); D: `no_match`."""
     with_variants = set(name_variants(items))
     a = sum(1 for i in items if (i.coleccion, i.instrumento) in with_variants
             or i.diagnosis.cause == CAUSE_ACRONYM_ONLY)
     b = sum(1 for i in items if i.diagnosis.cause == CAUSE_NEAR_MATCH and i.diagnosis.notes_high == 1)
-    c = sum(1 for i in items if i.diagnosis.cause == CAUSE_DAY_WITHOUT_TEXT)
+    c = sum(1 for i in items if i.diagnosis.cause in (CAUSE_BEFORE_DIGITAL_TEXT, CAUSE_DAY_WITHOUT_TEXT))
     d = sum(1 for i in items if i.diagnosis.cause == CAUSE_NO_MATCH)
     return Reach(a, b, c, d, len(items))
 
@@ -542,7 +556,7 @@ def options_section(items: list[Item]) -> str:
         f"note at {BAND_HIGH} or more. Risk: the `lapp` kind of false match (a different law "
         "with a similar name scoring high); short names score deceptively against generic "
         "phrases.",
-        f"- **C. For `day_without_digital_text`:** title-level variants (\"artículo N "
+        f"- **C. For `before_digital_text` and `day_without_digital_text`:** title-level variants (\"artículo N "
         "constitucional\", \"Código Penal para el Distrito…\") or OCR of the day's notes through "
         f"the `ocr` extra. Reach: {r.c} snapshots. Cost: OCR of old scanned notes; title "
         "variants are weak evidence.",
@@ -697,7 +711,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="collection to diagnose; repeatable (default: laws)")
     parser.add_argument("--reason", action="append", choices=sl.REASONS, metavar="REASON",
                         help="reason of the snapshots to diagnose; repeatable "
-                        "(default: no_text_cites_it)")
+                        "(default: no_text_cites_it and before_digital_text)")
     parser.add_argument("--instrument", action="append", metavar="KEY",
                         help="narrow the run to this instrument; repeatable")
     parser.add_argument("--dof-cache-dir", type=Path, default=None,
@@ -709,7 +723,7 @@ def run(args, log=lambda message: print(message, file=sys.stderr)) -> list[Item]
     """Read the link files, the titles and the cached texts, diagnose, and write
     FOLLOWUP.md and followup.csv; returns the items. Raises
     `link_scjn_snapshots.MissingCache`."""
-    reasons = args.reason or [sl.REASON_NO_TEXT_CITES_IT]
+    reasons = args.reason or list(DEFAULT_REASONS)
     names = [linker.COLLECTION_BY_CLI_NAME[c] for c in (args.collection or ["laws"])]
     names = [c for c in sl.COLLECTIONS if c in names]
     outdir = args.outdir

@@ -112,6 +112,21 @@ class TestCauses(unittest.TestCase):
         self.assertEqual(d.best_title.codNota, 1)
         self.assertEqual(d.text_candidates, [])
 
+    def test_a_before_digital_text_snapshot_gets_that_cause_with_title_evidence(self):
+        day = [rec(1, "Decreto por el que se reforma el Código Penal Federal"), rec(2, "AVISO")]
+        d = dz.diagnose_snapshot("CÓDIGO Penal Federal", day, sl.REASON_BEFORE_DIGITAL_TEXT)
+
+        self.assertEqual(d.cause, dz.CAUSE_BEFORE_DIGITAL_TEXT)
+        self.assertEqual(d.best_title.codNota, 1)
+        # without the reason the same day is a day without digital text (nothing is cached)
+        self.assertEqual(dz.diagnose_snapshot("CÓDIGO Penal Federal", day).cause,
+                         dz.CAUSE_DAY_WITHOUT_TEXT)
+
+    def test_a_day_from_1973_whose_notes_all_lack_text_keeps_the_other_cause(self):
+        d = dz.diagnose_snapshot(ISAN, [rec(1, "Aviso", None)], sl.REASON_NO_TEXT_CITES_IT)
+
+        self.assertEqual(d.cause, dz.CAUSE_DAY_WITHOUT_TEXT)
+
     def test_an_acronym_alone_is_acronym_only(self):
         d = dz.diagnose_snapshot(ISAN, [rec(1, "Resolución", "se actualiza el monto del ISAN para 2014")])
 
@@ -178,10 +193,15 @@ class TestOptions(unittest.TestCase):
         acronym = item("lfisan", ISAN, [rec(1, "Resolución", "monto del ISAN")])
         old = item("cpeum", "CONSTITUCIÓN Política", [rec(1, "Aviso", None)])
         nothing = item("zzz", "LEY de Cosas Inventadas Sin Sentido", [rec(1, "Aviso", "otra cosa")])
-        reach = dz.option_reach([renamed, acronym, old, nothing])
+        before = dz.Item("leyes", "ccf", "CÓDIGO Civil Federal", "a.md", "01-01-1960",
+                         sl.REASON_BEFORE_DIGITAL_TEXT,
+                         dz.diagnose_snapshot("CÓDIGO Civil Federal", [rec(1, "Aviso")],
+                                              sl.REASON_BEFORE_DIGITAL_TEXT))
+        reach = dz.option_reach([renamed, acronym, old, nothing, before])
 
-        self.assertEqual((reach.a, reach.b, reach.c, reach.d, reach.total), (2, 1, 1, 1, 4))
-        text = dz.options_section([renamed, acronym, old, nothing])
+        # option C reaches the pre-1973 snapshot too
+        self.assertEqual((reach.a, reach.b, reach.c, reach.d, reach.total), (2, 1, 2, 1, 5))
+        text = dz.options_section([renamed, acronym, old, nothing, before])
         for letter in ("**A.", "**B.", "**C.", "**D."):
             self.assertIn(letter, text)
         self.assertIn("No option is implemented", text)
@@ -253,6 +273,23 @@ class TestRun(unittest.TestCase):
         rows = list(csv.DictReader(open(self.out / "followup.csv", encoding="utf-8")))
         self.assertEqual(len(rows), 2)
         self.assertEqual(list(rows[0]), list(dz.CSV_FIELDS))
+
+    def test_the_default_reasons_are_no_text_cites_it_and_before_digital_text(self):
+        self.assertEqual(dz.DEFAULT_REASONS, ("no_text_cites_it", "before_digital_text"))
+        links = json.loads(gzip.decompress((self.out / "leyes.json.gz").read_bytes()))
+        links["instrumentos"]["other"]["snapshots"][0]["reason"] = "before_digital_text"
+        links["instrumentos"]["other"]["snapshots"][0]["fecha_publicacion"] = "04-04-1960"
+        links["instrumentos"]["other"]["snapshots"][0]["archivo"] = "04-04-1960.md"
+        (self.out / "leyes.json.gz").write_bytes(gzip.compress(json.dumps(links).encode()))
+        by_file = {"04041960-notas.json": json.dumps({"NotasMatutinas": [
+            {"codNota": "9", "titulo": "Aviso de LEY Otra", "fecha": "04-04-1960"}]})}
+        (self.dof / "notas-1960.tgz").write_bytes(_tgz(by_file))
+
+        items = self.run_dz()
+
+        self.assertEqual(sorted((i.instrumento, i.diagnosis.cause) for i in items),
+                         [("lfisan", dz.CAUSE_ACRONYM_ONLY), ("lgamvlv", dz.CAUSE_NEAR_MATCH),
+                          ("other", dz.CAUSE_BEFORE_DIGITAL_TEXT)])
 
     def test_reason_and_instrument_narrow_the_run(self):
         self.assertEqual([i.instrumento for i in self.run_dz("--instrument", "lfisan")], ["lfisan"])

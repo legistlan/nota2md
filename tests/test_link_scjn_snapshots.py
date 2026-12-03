@@ -226,7 +226,7 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
         self.assertEqual([l.reason for l in leyes.instrumentos["lfca"]["snapshots"]],
                          [sl.REASON_LINKED, sl.REASON_NO_TITLE_NAMES_IT])
         written = json.loads(gzip.decompress((self.out / "leyes.json.gz").read_bytes()))
-        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_decree_text", "unique_same_day_text"])
+        self.assertEqual(written["rules"], ["unique_same_day_title", "before_digital_text", "unique_same_day_decree_text", "unique_same_day_text"])
         self.assertEqual(written["instrumentos"]["lfca"]["snapshots"][0]["codNota"], 1)
         self.assertIn("| leyes | 1 | 2 | 1 (50.0%) |", table)
 
@@ -666,7 +666,7 @@ class TestTextRulesInARun(unittest.TestCase):
                      if s["fecha_publicacion"] == "28-12-2025")
         self.assertEqual(snap_["reason"], sl.REASON_SEVERAL_TEXTS_CITE_IT)
         self.assertEqual(snap_["candidates"], [5777218, 5777219])
-        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_decree_text", "unique_same_day_text"])
+        self.assertEqual(written["rules"], ["unique_same_day_title", "before_digital_text", "unique_same_day_decree_text", "unique_same_day_text"])
 
 
 class TestSeveralDecreeTexts(unittest.TestCase):
@@ -746,3 +746,68 @@ class TestDefaultFetcher(unittest.TestCase):
             mock_get.assert_not_called()
             self.assertEqual((stats.cached, stats.fetched, stats.no_text, stats.complete_days),
                              (2, 0, 1, 1))
+
+
+# --- review fix-5: nothing is read or fetched before the DOF has digital text ---
+
+
+class TestBeforeDigitalText(unittest.TestCase):
+    INDEX = {"instrumentos": {"cpf": {"nombre": "CÓDIGO Penal Federal", "snapshots": 4}}}
+    SNAPSHOTS = {"cpf": [snap("01-01-1973"), snap("02-01-1973"), snap("15-06-1960"), snap("10-10-1950")]}
+    TITLES = {
+        "01-01-1973": [_rec(1, "Aviso")],
+        "02-01-1973": [_rec(2, "Aviso")],
+        "15-06-1960": [_rec(3, "DECRETO que reforma el Código Penal Federal")],
+        "10-10-1950": [_rec(4, "Aviso")],
+    }
+
+    def results(self, titles=None):
+        return {"leyes": script.link_collection(
+            "leyes", self.INDEX, self.SNAPSHOTS, titles or self.TITLES)}
+
+    def test_pre_1973_days_are_not_needed_days_of_either_tier(self):
+        results = self.results()
+        by_date = {s.fecha_publicacion: s.reason
+                   for s in results["leyes"].instrumentos["cpf"]["snapshots"]}
+
+        self.assertEqual(by_date["01-01-1973"], sl.REASON_BEFORE_DIGITAL_TEXT)
+        self.assertEqual(by_date["10-10-1950"], sl.REASON_BEFORE_DIGITAL_TEXT)
+        self.assertEqual(by_date["15-06-1960"], sl.REASON_LINKED)
+        self.assertEqual(script.needed_days(results, ["leyes"], (sl.REASON_NO_TITLE_NAMES_IT,)),
+                         ["02-01-1973"])
+        # Even a pre-1973 snapshot someone left with no_title_names_it is excluded.
+        hand = script.CollectionResult("leyes", {"x": {"nombre": "LEY X", "snapshots": [
+            sl.SnapshotLink("a.md", "01-01-1973", reason=sl.REASON_NO_TITLE_NAMES_IT),
+            sl.SnapshotLink("b.md", "02-01-1973", reason=sl.REASON_NO_TITLE_NAMES_IT)]}})
+        self.assertEqual(script.needed_days({"leyes": hand}, ["leyes"],
+                                            (sl.REASON_NO_TITLE_NAMES_IT,)), ["02-01-1973"])
+
+    def test_the_report_section_counts_before_and_from(self):
+        results = self.results()
+        report = script.build_report(results, self.TITLES, sample=2, seed=0, generado="g")
+        part = report.split("### (g) Outcomes before and from 02-01-1973")[1].split("### (c)")[0]
+
+        self.assertIn("The DOF has no digital text before that date", part)
+        self.assertIn("| outcome | before 02-01-1973 | from 02-01-1973 |", part)
+        self.assertIn("| linked by `unique_same_day_title` | 1 | 0 |", part)
+        self.assertIn("| `before_digital_text` | 2 | 0 |", part)
+        self.assertIn("| `no_title_names_it` | 0 | 1 |", part)
+        self.assertIn("| **total** | 3 | 1 |", part)
+        self.assertIn("before_digital_text", report.split("## (a) Summary")[1].split("## (e)")[0])
+
+    def test_the_fetcher_is_never_called_for_a_pre_1973_day(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(tmp))
+        calls = []
+        args = script.parse_args(["--outdir", str(tmp / "out"), "--collection", "laws",
+                                  "--dof-cache-dir", str(tmp)])
+        with patch.object(script, "read_index", return_value=self.INDEX), \
+                patch.object(script, "read_snapshots", return_value=self.SNAPSHOTS["cpf"]), \
+                patch.object(script, "read_titles", return_value=self.TITLES):
+            results, _, _ = script.run(args, log=lambda m: None,
+                                       fetcher=lambda cod, fecha: calls.append((cod, fecha)) or "t")
+
+        self.assertEqual(calls, [(2, dt.date(1973, 1, 2))])
+        reasons = {s.fecha_publicacion: s.reason
+                   for s in results["leyes"].instrumentos["cpf"]["snapshots"]}
+        self.assertEqual(reasons["01-01-1973"], sl.REASON_BEFORE_DIGITAL_TEXT)

@@ -158,11 +158,11 @@ class TestRuleUniqueSameDayTitle(unittest.TestCase):
         self.assertEqual(sl.link_instrument(NOMBRE, [_snap("05-01-1999")], {}, rules=(always, never))[0].rule,
                          "always")
 
-    def test_the_ladder_has_three_rules_in_order(self):
+    def test_the_ladder_is_rule_one_the_gate_and_rules_two_and_three_in_order(self):
         self.assertEqual(
             sl.rule_names(),
-            [sl.RULE_UNIQUE_SAME_DAY_TITLE, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT,
-             sl.RULE_UNIQUE_SAME_DAY_TEXT],
+            [sl.RULE_UNIQUE_SAME_DAY_TITLE, "before_digital_text",
+             sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT, sl.RULE_UNIQUE_SAME_DAY_TEXT],
         )
 
     def test_a_rule_returning_none_leaves_the_previous_record_standing(self):
@@ -179,6 +179,73 @@ class TestRuleUniqueSameDayTitle(unittest.TestCase):
 
 def _txt(cod, titulo, texto):
     return {"codNota": cod, "titulo": titulo, "texto": texto}
+
+
+class TestBeforeDigitalText(unittest.TestCase):
+    """Review fix-5: the DOF has digital text from 02-01-1973, so a snapshot
+    before that date that no title names is final, whatever texts say."""
+
+    NOMBRE = "CÓDIGO Penal Federal"
+
+    def link(self, fecha, records, nombre=None):
+        return sl.link_instrument(nombre or self.NOMBRE, [_snap(fecha)], {fecha: records})[0]
+
+    def test_the_start_is_the_measured_date(self):
+        self.assertEqual(sl.DIGITAL_TEXT_START.isoformat(), "1973-01-02")
+
+    def test_01_01_1973_ends_before_digital_text_with_or_without_texto(self):
+        for records in (
+            [_rec(1, "Aviso")],
+            [_txt(1, "Aviso", "nada"), _txt(2, "OTRO", None)],
+        ):
+            link = self.link("01-01-1973", records)
+            self.assertEqual(link.reason, sl.REASON_BEFORE_DIGITAL_TEXT)
+            self.assertIsNone(link.codNota)
+            self.assertIsNone(link.rule)
+
+    def test_it_is_final_even_when_a_text_cites_the_instrument(self):
+        link = self.link("01-01-1973", [
+            _txt(1, "DECRETO por el que se reforma algo", "reforma el Código Penal Federal"),
+            _txt(2, "Resolución", "cita el Código Penal Federal"),
+        ])
+
+        self.assertEqual(link.reason, sl.REASON_BEFORE_DIGITAL_TEXT)
+        self.assertIsNone(link.codNota)
+
+    def test_02_01_1973_goes_through_rules_two_and_three_as_before(self):
+        decree = self.link("02-01-1973", [
+            _txt(1, "DECRETO por el que se reforma algo", "reforma el Código Penal Federal")])
+        text = self.link("02-01-1973", [_txt(1, "Resolución", "cita el Código Penal Federal")])
+        none = self.link("02-01-1973", [_txt(1, "Resolución", "nada")])
+
+        self.assertEqual((decree.codNota, decree.rule), (1, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT))
+        self.assertEqual((text.codNota, text.rule), (1, sl.RULE_UNIQUE_SAME_DAY_TEXT))
+        self.assertEqual(none.reason, sl.REASON_NO_TEXT_CITES_IT)
+
+    def test_a_snapshot_before_1973_that_a_title_names_is_still_linked_by_rule_one(self):
+        link = self.link("15-06-1960", [_rec(7, "DECRETO que reforma el Código Penal Federal")])
+
+        self.assertEqual((link.codNota, link.rule), (7, sl.RULE_UNIQUE_SAME_DAY_TITLE))
+
+    def test_the_other_rule_one_reasons_are_untouched_before_1973(self):
+        several = self.link("15-06-1960", [_rec(1, "Aviso del Código Penal Federal"),
+                                            _rec(2, "Nota del Código Penal Federal")])
+        absent = sl.link_instrument(self.NOMBRE, [_snap("15-06-1960")], {})[0]
+        same_day = sl.link_instrument(
+            self.NOMBRE, [_snap("15-06-1960", "a.md"), _snap("15-06-1960", "b.md")],
+            {"15-06-1960": [_rec(1, "Resolución")]})[0]
+
+        self.assertEqual(several.reason, sl.REASON_SEVERAL_TITLES_NAME_IT)
+        self.assertEqual(absent.reason, sl.REASON_DATE_NOT_IN_TITLES)
+        self.assertEqual(same_day.reason, sl.REASON_SAME_DAY_SNAPSHOTS)
+
+    def test_the_gate_is_not_a_linking_rule_and_returns_none_for_other_records(self):
+        record = SnapshotLink("a.md", "15-06-1960", reason=sl.REASON_NO_TEXT_CITES_IT)
+        self.assertIsNone(sl.before_digital_text(self.NOMBRE, _snap("15-06-1960"), [], [], record))
+        self.assertIsNone(sl.before_digital_text(self.NOMBRE, _snap("15-06-1960"), [], [], None))
+        self.assertIsNone(sl.before_digital_text(
+            self.NOMBRE, {"archivo": "x.md", "fecha_publicacion": "no-date"}, [], [],
+            SnapshotLink("x.md", "no-date", reason=sl.REASON_NO_TITLE_NAMES_IT)))
 
 
 class TestRuleUniqueSameDayDecreeText(unittest.TestCase):
@@ -467,7 +534,7 @@ class TestLinkStore(unittest.TestCase):
         self.assertEqual(datos["generado"], "2026-11-24T00:00:00+00:00")
         self.assertEqual(
             datos["rules"],
-            ["unique_same_day_title", "unique_same_day_decree_text", "unique_same_day_text"])
+            ["unique_same_day_title", "before_digital_text", "unique_same_day_decree_text", "unique_same_day_text"])
         entry = datos["instrumentos"]["lfca"]
         self.assertEqual(entry["nombre"], "LEY Federal de Cine")
         self.assertEqual(SnapshotLink.from_dict(entry["snapshots"][0]),
