@@ -117,12 +117,17 @@ class TestReport(unittest.TestCase):
         self.assertIn("### (b) Instruments with the most unlinked snapshots", report)
         self.assertIn("### (c) 2 linked snapshots, to check by eye", report)
         for reason in sl.REASONS[1:]:
-            if reason == sl.REASON_SEVERAL_TEXTS_CITE_IT:
+            if reason in (sl.REASON_SEVERAL_TEXTS_CITE_IT, sl.REASON_SEVERAL_DECREE_TEXTS_CITE_IT):
                 continue  # every such snapshot is listed in part (f)
             self.assertIn(f"### (d) 2 snapshots with reason `{reason}`", report)
-        self.assertIn("## (e) Every link made by `unique_same_day_text`", report)
-        self.assertIn("## (f) Every snapshot with reason `several_texts_cite_it`", report)
-        self.assertIn("Note texts (rule 2): 0 days needed them", report)
+        self.assertIn("## (e) Every link made by the text rules", report)
+        self.assertIn("### (e1) `unique_same_day_decree_text` (rule 2)", report)
+        self.assertIn("### (e2) `unique_same_day_text` (rule 3)", report)
+        self.assertIn("## (f) Every snapshot with several citing texts", report)
+        self.assertIn("### (f1) `several_decree_texts_cite_it`", report)
+        self.assertIn("### (f2) `several_texts_cite_it`", report)
+        self.assertIn("Note texts, tier (a), DECRETO and LEY notes (rule 2): 0 days needed them", report)
+        self.assertIn("Note texts, tier (b), every note of the day (rule 3): 0 days needed them", report)
         self.assertEqual(report.count("### (b)"), 2)  # one per collection
 
     def test_summary_has_a_row_per_collection_and_a_total_with_percentages(self):
@@ -221,7 +226,7 @@ class TestRunOverFabricatedCaches(unittest.TestCase):
         self.assertEqual([l.reason for l in leyes.instrumentos["lfca"]["snapshots"]],
                          [sl.REASON_LINKED, sl.REASON_NO_TITLE_NAMES_IT])
         written = json.loads(gzip.decompress((self.out / "leyes.json.gz").read_bytes()))
-        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_text"])
+        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_decree_text", "unique_same_day_text"])
         self.assertEqual(written["instrumentos"]["lfca"]["snapshots"][0]["codNota"], 1)
         self.assertIn("| leyes | 1 | 2 | 1 (50.0%) |", table)
 
@@ -314,7 +319,11 @@ TEXTS = {
     5777218: "sin citas",
     5777219: "conforme al Código Fiscal de la Federación",
     5777220: None,
+    1: "un decreto que no cita la ley",
+    2: "una resolución que tampoco",
 }
+#: What the notes of the 28-12-2025 day carry (the first three of TEXTS).
+DAY_TEXTS = {k: v for k, v in TEXTS.items() if k > 5777000}
 REG_INDEX = {"instrumentos": {"7": {"nombre": "Código Fiscal de la Federación", "snapshots": 1}}}
 REG_SNAPSHOTS = {"7": [snap("28-12-2025")]}
 
@@ -340,17 +349,23 @@ def link_cff(titles=CFF_TITLES):
 
 
 class TestDaySelection(unittest.TestCase):
-    def test_only_no_title_names_it_days_without_a_decreto_or_ley_title(self):
+    NO_TITLE = (sl.REASON_NO_TITLE_NAMES_IT,)
+
+    def test_the_days_with_a_snapshot_having_one_of_the_reasons(self):
         results = link_cff()
 
-        self.assertEqual(script.needed_days(results, CFF_TITLES, ["leyes"]), ["28-12-2025"])
+        # 28-12-2025 and 03-01-2014 are no_title_names_it; 05-05-2005 is linked.
+        self.assertEqual(script.needed_days(results, ["leyes"], self.NO_TITLE),
+                         ["03-01-2014", "28-12-2025"])
+        self.assertEqual(script.needed_days(results, ["leyes"], (sl.REASON_LINKED,)), ["05-05-2005"])
+        self.assertEqual(script.needed_days(results, ["leyes"], (sl.REASON_NO_TEXT_CITES_IT,)), [])
 
     def test_only_the_text_collections_count(self):
         results = link_cff()
 
-        self.assertEqual(script.needed_days(results, CFF_TITLES, ["reglamentos"]), ["28-12-2025"])
-        self.assertEqual(script.needed_days(results, CFF_TITLES, []), [])
-        self.assertEqual(script.needed_days({"leyes": results["leyes"]}, CFF_TITLES, ["tratados"]), [])
+        self.assertEqual(script.needed_days(results, ["reglamentos"], self.NO_TITLE), ["28-12-2025"])
+        self.assertEqual(script.needed_days(results, [], self.NO_TITLE), [])
+        self.assertEqual(script.needed_days({"leyes": results["leyes"]}, ["tratados"], self.NO_TITLE), [])
 
     def test_days_come_out_oldest_first(self):
         index = {"instrumentos": {"x": {"nombre": "LEY X", "snapshots": 2}}}
@@ -359,8 +374,30 @@ class TestDaySelection(unittest.TestCase):
             "leyes", index, {"x": [snap("01-01-2010"), snap("31-12-2001")]}, titles
         )
 
-        self.assertEqual(script.needed_days({"leyes": result}, titles, ["leyes"]),
+        self.assertEqual(script.needed_days({"leyes": result}, ["leyes"], self.NO_TITLE),
                          ["31-12-2001", "01-01-2010"])
+
+    def test_select_narrows_the_wanted_notes_of_a_day(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(tmp))
+        fetcher = FakeFetcher()
+        texts, stats = script.load_texts(
+            ["03-01-2014"], CFF_TITLES, tmp, fetcher,
+            select=lambda r: sl.opens_with_decreto_or_ley(r["titulo"]))
+
+        self.assertEqual([c for c, _ in fetcher.calls], [1])
+        self.assertEqual(texts, {1: TEXTS[1]})
+        self.assertEqual((stats.notes, stats.complete_days), (1, 1))
+
+    def test_a_shared_start_makes_two_calls_one_time_budget(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(tmp))
+        fetcher = FakeFetcher()
+        _, stats = script.load_texts(["28-12-2025"], CFF_TITLES, tmp, fetcher,
+                                     clock=lambda: 50, max_seconds=10, start=0)
+
+        self.assertEqual(fetcher.calls, [])
+        self.assertTrue(stats.stopped)
 
 
 class TestLoadTexts(unittest.TestCase):
@@ -376,7 +413,7 @@ class TestLoadTexts(unittest.TestCase):
         fetcher = FakeFetcher()
         texts, stats = self.load(fetcher)
 
-        self.assertEqual(texts, TEXTS)
+        self.assertEqual(texts, DAY_TEXTS)
         self.assertEqual(sorted(c for c, _ in fetcher.calls), [5777218, 5777219, 5777220])
         self.assertEqual((stats.fetched, stats.cached, stats.no_text, stats.failed), (3, 0, 1, 0))
         self.assertEqual((stats.needed_days, stats.complete_days, stats.pending_days), (1, 1, 0))
@@ -397,7 +434,7 @@ class TestLoadTexts(unittest.TestCase):
         texts, stats = self.load(fetcher)
 
         self.assertEqual(fetcher.calls, [])
-        self.assertEqual(texts, TEXTS)
+        self.assertEqual(texts, DAY_TEXTS)
         self.assertEqual((stats.fetched, stats.cached, stats.no_text), (0, 3, 1))
 
     def test_a_failed_fetch_is_counted_not_cached_and_leaves_the_day_incomplete(self):
@@ -453,7 +490,7 @@ class TestLoadTexts(unittest.TestCase):
         self.assertIs(out["03-01-2014"], CFF_TITLES["03-01-2014"])
 
 
-class TestRuleTwoInARun(unittest.TestCase):
+class TestTextRulesInARun(unittest.TestCase):
     """The whole script with an injected fetcher over fabricated caches."""
 
     def setUp(self):
@@ -491,22 +528,67 @@ class TestRuleTwoInARun(unittest.TestCase):
             return script.run(self.args(*extra), log=lambda m: None, fetcher=fetcher or FakeFetcher(),
                               **kwargs)
 
-    def test_laws_only_by_default_and_the_link_is_made_by_rule_two(self):
+    def test_laws_only_by_default_and_the_links_are_made_by_the_text_rules(self):
         fetcher = FakeFetcher()
         results, _, _ = self.run_script(fetcher=fetcher)
 
         cff = results["leyes"].instrumentos["cff"]["snapshots"]
         by_date = {s.fecha_publicacion: s for s in cff}
+        # Rule 3: no decree that day, the one note citing the law.
         self.assertEqual(by_date["28-12-2025"].codNota, 5777219)
         self.assertEqual(by_date["28-12-2025"].rule, sl.RULE_UNIQUE_SAME_DAY_TEXT)
-        self.assertEqual(by_date["03-01-2014"].reason, sl.REASON_NO_TITLE_NAMES_IT)
+        # A decree that does not cite it (rule 2: none) and no other note does (rule 3: none).
+        self.assertEqual(by_date["03-01-2014"].reason, sl.REASON_NO_TEXT_CITES_IT)
         self.assertEqual(by_date["05-05-2005"].rule, sl.RULE_UNIQUE_SAME_DAY_TITLE)
         # the regulation of the same day is not linked: texts are for laws only
         reg = results["reglamentos"].instrumentos["7"]["snapshots"][0]
         self.assertEqual(reg.reason, sl.REASON_NO_TITLE_NAMES_IT)
-        self.assertEqual(len(fetcher.calls), 3)
+        # Tier (a), the decree note, is fetched before tier (b), everything else.
+        self.assertEqual(fetcher.calls[0][0], 1)
+        self.assertEqual(sorted(c for c, _ in fetcher.calls), [1, 2, 5777218, 5777219, 5777220])
         self.assertEqual(sorted(p.name for p in (self.out / "notes").iterdir()),
-                         ["5777218.md", "5777219.md", "5777220.empty"])
+                         ["1.md", "2.md", "5777218.md", "5777219.md", "5777220.empty"])
+
+    def test_a_decree_citing_the_law_is_linked_by_rule_two_and_rule_three_never_sees_it(self):
+        texts = {**TEXTS, 1: "reforma el Código Fiscal de la Federación",
+                               2: "también cita el Código Fiscal de la Federación"}
+        fetcher = FakeFetcher(texts)
+        results, _, _ = self.run_script(fetcher=fetcher)
+
+        by_date = {s.fecha_publicacion: s
+                   for s in results["leyes"].instrumentos["cff"]["snapshots"]}
+        self.assertEqual((by_date["03-01-2014"].codNota, by_date["03-01-2014"].rule),
+                         (1, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT))
+        # Tier (b) only needs the day still unlinked: 03-01-2014's non-decree note 2 is not fetched.
+        self.assertNotIn(2, [c for c, _ in fetcher.calls])
+
+    def test_decree_texts_only_fetches_tier_a_and_reads_tier_b_from_the_cache(self):
+        fetcher = FakeFetcher()
+        results, _, _ = self.run_script("--decree-texts-only", fetcher=fetcher)
+
+        self.assertEqual([c for c, _ in fetcher.calls], [1])
+        by_date = {s.fecha_publicacion: s
+                   for s in results["leyes"].instrumentos["cff"]["snapshots"]}
+        self.assertEqual(by_date["03-01-2014"].reason, sl.REASON_NO_DECREE_TEXT_CITES_IT)
+        # 28-12-2025 has no decree and no cached texts: rule 3 does not apply.
+        self.assertEqual(by_date["28-12-2025"].reason, sl.REASON_NO_TITLE_NAMES_IT)
+
+        # A second run, with the tier (b) texts now in the cache from an earlier full run:
+        self.run_script()
+        fetcher2 = FakeFetcher()
+        results, _, _ = self.run_script("--decree-texts-only", fetcher=fetcher2)
+        self.assertEqual(fetcher2.calls, [])
+        by_date = {s.fecha_publicacion: s
+                   for s in results["leyes"].instrumentos["cff"]["snapshots"]}
+        self.assertEqual(by_date["28-12-2025"].codNota, 5777219)
+
+    def test_a_failed_tier_a_fetch_leaves_the_day_without_rule_two(self):
+        results, _, _ = self.run_script(fetcher=FakeFetcher(fail={1}))
+        report = (self.out / "REPORT.md").read_text()
+
+        self.assertIn("1 fetches failed", report)
+        self.assertIn("tier (a), DECRETO and LEY notes (rule 2): 2 days needed them, 1 are complete (1 pending)",
+                      report)
 
     def test_text_collection_adds_regulations(self):
         results, _, _ = self.run_script("--text-collection", "laws", "--text-collection", "regulations")
@@ -537,17 +619,31 @@ class TestRuleTwoInARun(unittest.TestCase):
         self.run_script("--max-fetch-seconds", "10", clock=lambda: next(ticks))
         report = (self.out / "REPORT.md").read_text()
 
-        self.assertIn("1 days needed them, 0 are complete (1 pending)", report)
+        self.assertIn("tier (a), DECRETO and LEY notes (rule 2): 2 days needed them, "
+                      "1 are complete (1 pending)", report)
         self.assertIn("Fetching stopped at --max-fetch-seconds.", report)
 
-    def test_the_report_lists_every_rule_two_link_and_every_several_texts_snapshot(self):
+    def test_the_report_lists_every_text_link_with_the_decree_column(self):
         self.run_script()
         report = (self.out / "REPORT.md").read_text()
 
-        part_e = report.split("## (e)")[1].split("## (f)")[0]
-        self.assertIn("| leyes | cff | CÓDIGO Fiscal de la Federación | 28-12-2025.md | 5777219 | Anexos 4, 5, 6", part_e)
-        self.assertIn("1 days needed them, 1 are complete (0 pending); 3 notes in those days, "
-                      "3 fetched, 0 read from the cache, 1 with no digital text, 0 fetches failed.", report)
+        part_e2 = report.split("### (e2)")[1].split("## (f)")[0]
+        self.assertIn("| title opens with DECRETO or LEY |", part_e2)
+        self.assertIn("| leyes | cff | CÓDIGO Fiscal de la Federación | 28-12-2025.md | 5777219 | "
+                      "Anexos 4, 5, 6, 8, 15 y 25 de la Resolución Miscelánea Fiscal para 2026 | no |", part_e2)
+        self.assertIn("tier (a), DECRETO and LEY notes (rule 2): 2 days needed them, 2 are complete "
+                      "(0 pending); 1 notes in those days, 1 fetched", report)
+        self.assertIn("tier (b), every note of the day (rule 3): 2 days needed them, 2 are complete "
+                      "(0 pending); 5 notes in those days, 4 fetched, 1 read from the cache, 1 with no "
+                      "digital text, 0 fetches failed.", report)
+
+    def test_a_decree_link_appears_in_part_e1(self):
+        texts = {**TEXTS, 1: "reforma el Código Fiscal de la Federación"}
+        self.run_script(fetcher=FakeFetcher(texts))
+        part_e1 = (self.out / "REPORT.md").read_text().split("### (e1)")[1].split("### (e2)")[0]
+
+        self.assertIn("| leyes | cff | CÓDIGO Fiscal de la Federación | 03-01-2014.md | 1 | "
+                      "DECRETO por el que se reforma algo |", part_e1)
 
     def test_a_second_run_fetches_nothing(self):
         self.run_script()
@@ -557,20 +653,44 @@ class TestRuleTwoInARun(unittest.TestCase):
         self.assertEqual(fetcher.calls, [])
 
     def test_several_texts_are_listed_with_their_candidates(self):
-        texts = {5777218: "Código Fiscal de la Federación", 5777219: "Código Fiscal de la Federación",
-                 5777220: None}
+        texts = {**TEXTS, 5777218: "Código Fiscal de la Federación",
+                               5777219: "Código Fiscal de la Federación"}
         self.run_script(fetcher=FakeFetcher(texts))
         report = (self.out / "REPORT.md").read_text()
 
-        part_f = report.split("## (f)")[1].split("\n## leyes")[0]
+        part_f2 = report.split("### (f2)")[1].split("\n## leyes")[0]
         self.assertIn("| leyes | cff | CÓDIGO Fiscal de la Federación | 28-12-2025.md | "
-                      "5777218: Resolución Miscelánea Fiscal para 2026; 5777219: Anexos", part_f)
+                      "5777218: Resolución Miscelánea Fiscal para 2026; 5777219: Anexos", part_f2)
         written = json.loads(gzip.decompress((self.out / "leyes.json.gz").read_bytes()))
         snap_ = next(s for s in written["instrumentos"]["cff"]["snapshots"]
                      if s["fecha_publicacion"] == "28-12-2025")
         self.assertEqual(snap_["reason"], sl.REASON_SEVERAL_TEXTS_CITE_IT)
         self.assertEqual(snap_["candidates"], [5777218, 5777219])
-        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_text"])
+        self.assertEqual(written["rules"], ["unique_same_day_title", "unique_same_day_decree_text", "unique_same_day_text"])
+
+
+class TestSeveralDecreeTexts(unittest.TestCase):
+    """Two decrees citing the law: final, rule 3 never rescues it, and part (f1)
+    lists it with both candidates."""
+
+    def test_the_core_and_the_report(self):
+        index = {"instrumentos": {"x": {"nombre": "LEY de la Industria", "snapshots": 1}}}
+        titles = {"08-06-2016": [
+            _rec(1, "DECRETO uno"), _rec(2, "Decreto dos"), _rec(3, "Resolución")]}
+        texts = {1: "reforma la Ley de la Industria", 2: "también la Ley de la Industria",
+                 3: "la Ley de la Industria"}
+        result = script.link_collection(
+            "leyes", index, {"x": [snap("08-06-2016")]}, script.add_texts(titles, ["08-06-2016"], texts))
+        link = result.instrumentos["x"]["snapshots"][0]
+
+        self.assertEqual(link.reason, sl.REASON_SEVERAL_DECREE_TEXTS_CITE_IT)
+        self.assertEqual(link.candidates, [1, 2])
+        report = script.build_report({"leyes": result}, titles, sample=2, seed=0, generado="g")
+        part_f1 = report.split("### (f1)")[1].split("### (f2)")[0]
+        self.assertIn("| leyes | x | LEY de la Industria | 08-06-2016.md | 1: DECRETO uno; 2: Decreto dos |",
+                      part_f1)
+        self.assertNotIn("### (d) 2 snapshots with reason `several_decree_texts_cite_it`", report)
+
 
 
 class TestDefaultFetcher(unittest.TestCase):

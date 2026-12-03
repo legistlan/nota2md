@@ -158,9 +158,11 @@ class TestRuleUniqueSameDayTitle(unittest.TestCase):
         self.assertEqual(sl.link_instrument(NOMBRE, [_snap("05-01-1999")], {}, rules=(always, never))[0].rule,
                          "always")
 
-    def test_the_ladder_has_two_rules_in_order(self):
+    def test_the_ladder_has_three_rules_in_order(self):
         self.assertEqual(
-            sl.rule_names(), [sl.RULE_UNIQUE_SAME_DAY_TITLE, sl.RULE_UNIQUE_SAME_DAY_TEXT]
+            sl.rule_names(),
+            [sl.RULE_UNIQUE_SAME_DAY_TITLE, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT,
+             sl.RULE_UNIQUE_SAME_DAY_TEXT],
         )
 
     def test_a_rule_returning_none_leaves_the_previous_record_standing(self):
@@ -179,9 +181,132 @@ def _txt(cod, titulo, texto):
     return {"codNota": cod, "titulo": titulo, "texto": texto}
 
 
+class TestRuleUniqueSameDayDecreeText(unittest.TestCase):
+    """Rule 2: a snapshot no title names is linked to the one DECRETO or LEY
+    note of the day whose full text cites the instrument."""
+
+    NOMBRE = "LEY de la Industria"
+
+    def link(self, records, snapshots=None, which=0):
+        return sl.link_instrument(
+            self.NOMBRE, snapshots or [_snap("08-06-2016")], {"08-06-2016": records}
+        )[which]
+
+    def test_exactly_one_citing_decree_links(self):
+        link = self.link([
+            _txt(1, "Decreto por el que se reforman diversas Leyes Federales",
+                 "se reforma la Ley de la Industria"),
+            _txt(2, "Decreto por el que se reforma otra cosa", "nada"),
+            _txt(3, "AVISO", "cita la Ley de la Industria"),  # not a decree: not read by rule 2
+        ])
+
+        self.assertEqual(link.codNota, 1)
+        self.assertEqual(link.rule, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT)
+        self.assertEqual(link.reason, sl.REASON_LINKED)
+        self.assertEqual(link.candidates, [1])
+        self.assertTrue(link.titulo.startswith("Decreto por el que se reforman diversas"))
+
+    def test_the_decree_is_linked_even_when_non_decree_notes_cite_it_too(self):
+        # An omnibus decree plus three other notes citing the law: rule 3
+        # never sees it.
+        link = self.link([
+            _txt(1, "DECRETO por el que se reforman varias leyes", "Ley de la Industria"),
+            _txt(2, "Aviso uno", "Ley de la Industria"),
+            _txt(3, "Aviso dos", "Ley de la Industria"),
+            _txt(4, "Aviso tres", "Ley de la Industria"),
+        ])
+
+        self.assertEqual((link.codNota, link.rule), (1, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT))
+
+    def test_two_citing_decrees_are_final(self):
+        link = self.link([
+            _txt(1, "DECRETO uno", "Ley de la Industria"),
+            _txt(2, "LEY que reforma", "la Ley de la Industria"),
+            _txt(3, "Resolución", "Ley de la Industria"),  # rule 3 must not rescue it
+        ])
+
+        self.assertEqual(link.reason, sl.REASON_SEVERAL_DECREE_TEXTS_CITE_IT)
+        self.assertEqual(link.candidates, [1, 2])
+        self.assertIsNone(link.codNota)
+        self.assertIsNone(link.rule)
+
+    def test_no_citing_decree_goes_on_to_rule_three(self):
+        # The decree does not cite it, exactly one other note does.
+        link = self.link([
+            _txt(1, "DECRETO por el que se reforma algo", "nada"),
+            _txt(2, "Resolución", "conforme a la Ley de la Industria"),
+        ])
+
+        self.assertEqual((link.codNota, link.rule), (2, sl.RULE_UNIQUE_SAME_DAY_TEXT))
+
+    def test_no_citing_decree_and_texts_not_all_at_hand_keeps_rule_two_s_reason(self):
+        link = self.link([
+            _txt(1, "DECRETO por el que se reforma algo", "nada"),
+            {"codNota": 2, "titulo": "Resolución"},   # full texts not fetched
+        ])
+
+        self.assertEqual(link.reason, sl.REASON_NO_DECREE_TEXT_CITES_IT)
+        self.assertIsNone(link.codNota)
+
+    def test_no_citing_text_at_all_ends_no_text_cites_it(self):
+        link = self.link([_txt(1, "DECRETO uno", "nada"), _txt(2, "Resolución", "tampoco")])
+
+        self.assertEqual(link.reason, sl.REASON_NO_TEXT_CITES_IT)
+
+    def test_no_decree_note_that_day_means_rule_two_does_not_apply(self):
+        # Only decree texts need a "texto": here there is no decree, so the
+        # rule returns None and rule 1's reason stands (no rule 3 texts either).
+        link = self.link([{"codNota": 1, "titulo": "Resolución"}])
+        self.assertEqual(link.reason, sl.REASON_NO_TITLE_NAMES_IT)
+        self.assertIsNone(sl.unique_same_day_decree_text(
+            self.NOMBRE, _snap("08-06-2016"), [_txt(1, "Resolución", "Ley de la Industria")],
+            [], SnapshotLink("a.md", "08-06-2016", reason=sl.REASON_NO_TITLE_NAMES_IT)))
+
+    def test_a_decree_note_without_texto_means_the_texts_are_not_at_hand(self):
+        link = self.link([
+            {"codNota": 1, "titulo": "DECRETO uno"},
+            _txt(2, "Resolución", "Ley de la Industria"),
+        ])
+
+        self.assertEqual(link.reason, sl.REASON_NO_TITLE_NAMES_IT)
+
+    def test_a_non_decree_note_without_texto_does_not_stop_it(self):
+        link = self.link([
+            _txt(1, "DECRETO uno", "reforma la Ley de la Industria"),
+            {"codNota": 2, "titulo": "Resolución"},
+        ])
+
+        self.assertEqual((link.codNota, link.rule), (1, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT))
+
+    def test_a_decree_with_no_digital_text_is_tolerated(self):
+        link = self.link([_txt(1, "DECRETO uno", None), _txt(2, "LEY dos", "Ley de la Industria")])
+
+        self.assertEqual(link.codNota, 2)
+
+    def test_rule_one_results_are_never_touched(self):
+        texto = "Ley de la Industria"
+        by_title = self.link([_txt(1, "DECRETO que reforma la Ley de la Industria", "nada"),
+                              _txt(2, "DECRETO", texto)])
+        self.assertEqual((by_title.codNota, by_title.rule), (1, sl.RULE_UNIQUE_SAME_DAY_TITLE))
+        same_day = self.link([_txt(2, "DECRETO", texto)],
+                             snapshots=[_snap("08-06-2016", "a.md"), _snap("08-06-2016", "b.md")])
+        self.assertEqual(same_day.reason, sl.REASON_SAME_DAY_SNAPSHOTS)
+
+    def test_a_day_without_decrees_behaves_as_before_review_fix_3(self):
+        records = [_txt(1, "Resolución uno", "Ley de la Industria"), _txt(2, "AVISO", "nada")]
+        with_three = self.link(records)
+        only_text_rule = sl.link_instrument(
+            self.NOMBRE, [_snap("08-06-2016")], {"08-06-2016": records},
+            rules=(sl.unique_same_day_title, sl.unique_same_day_text),
+        )[0]
+
+        self.assertEqual(with_three.to_dict(), only_text_rule.to_dict())
+        self.assertEqual(with_three.codNota, 1)
+
+
 class TestRuleUniqueSameDayText(unittest.TestCase):
-    """Rule 2: a snapshot no title names, on a day with no DECRETO/LEY title,
-    is linked to the one note whose full text cites the instrument."""
+    """Rule 3: a snapshot still unlinked is linked to the one note of the day
+    whose full text cites the instrument, on every day."""
 
     NOMBRE = "CÓDIGO Fiscal de la Federación"
 
@@ -228,14 +353,17 @@ class TestRuleUniqueSameDayText(unittest.TestCase):
         self.assertEqual(link.candidates, [])
         self.assertIsNone(link.codNota)
 
-    def test_a_decreto_or_ley_title_that_day_means_the_rule_does_not_apply(self):
-        for title in ("DECRETO por el que se reforman varias leyes", "Ley de otra cosa"):
-            link = self.link([
-                _txt(1, title, "texto que cita al Código Fiscal de la Federación"),
-                _txt(2, "Resolución", "nada"),
-            ])
-            self.assertEqual(link.reason, sl.REASON_NO_TITLE_NAMES_IT, title)
-            self.assertIsNone(link.codNota)
+    def test_a_day_with_a_decree_is_no_longer_excluded(self):
+        # Before review fix-3 the rule did not apply on a day with a DECRETO or
+        # LEY title. Now it works on every day: here the decree does not cite
+        # the law (rule 2 says so) and exactly one other note does.
+        link = self.link([
+            _txt(1, "DECRETO por el que se reforma algo", "sin la ley"),
+            _txt(2, "Resolución", "conforme al Código Fiscal de la Federación"),
+        ])
+
+        self.assertEqual(link.codNota, 2)
+        self.assertEqual(link.rule, sl.RULE_UNIQUE_SAME_DAY_TEXT)
 
     def test_only_the_first_word_of_the_title_counts_as_opening_with_decreto_or_ley(self):
         self.assertTrue(sl.opens_with_decreto_or_ley("  DECRETO por el que..."))
@@ -295,9 +423,19 @@ class TestRuleUniqueSameDayText(unittest.TestCase):
         absent = sl.link_instrument(self.NOMBRE, [_snap("29-12-2025")], {"28-12-2025": records})[0]
         self.assertEqual(absent.reason, sl.REASON_DATE_NOT_IN_TITLES)
 
+    def test_it_does_not_apply_to_other_reasons_nor_to_a_day_without_notes(self):
+        # Rule 1's other reasons are never touched, whatever the texts say.
+        texto = "Código Fiscal de la Federación"
+        several = self.link([_txt(1, "Aviso sobre el Código Fiscal de la Federación", texto),
+                             _txt(2, "Nota sobre el Código Fiscal de la Federación", texto)])
+        self.assertEqual(several.reason, sl.REASON_SEVERAL_TITLES_NAME_IT)
+        record = SnapshotLink("a.md", "28-12-2025", reason=sl.REASON_SAME_DAY_SNAPSHOTS)
+        self.assertIsNone(sl.unique_same_day_text(self.NOMBRE, _snap("28-12-2025"), [], [], record))
+        self.assertIsNone(sl.unique_same_day_text(self.NOMBRE, _snap("28-12-2025"), [], [], None))
+
     def test_without_texts_the_ladder_gives_rule_one_s_answer(self):
         records = [_rec(1, "Resolución"), _rec(2, "AVISO")]
-        both = sl.link_instrument(self.NOMBRE, [_snap("28-12-2025")], {"28-12-2025": records})
+        both = sl.link_instrument(self.NOMBRE, [_snap("28-12-2025")], {"28-12-2025": records})  # all three rules
         first_only = sl.link_instrument(
             self.NOMBRE, [_snap("28-12-2025")], {"28-12-2025": records},
             rules=(sl.unique_same_day_title,),
@@ -327,7 +465,9 @@ class TestLinkStore(unittest.TestCase):
         datos = sl.read_links("leyes", cache_dir=self.tmp)
         self.assertEqual(datos["coleccion"], "leyes")
         self.assertEqual(datos["generado"], "2026-11-24T00:00:00+00:00")
-        self.assertEqual(datos["rules"], ["unique_same_day_title", "unique_same_day_text"])
+        self.assertEqual(
+            datos["rules"],
+            ["unique_same_day_title", "unique_same_day_decree_text", "unique_same_day_text"])
         entry = datos["instrumentos"]["lfca"]
         self.assertEqual(entry["nombre"], "LEY Federal de Cine")
         self.assertEqual(SnapshotLink.from_dict(entry["snapshots"][0]),

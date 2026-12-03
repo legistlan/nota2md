@@ -13,11 +13,14 @@ and the evidence a person checks (`SnapshotLink.titulo`), and a snapshot no
 rule decides is kept with the reason it was not linked
 (`SnapshotLink.reason`). A rule is added by appending one function to
 `RULES`, one issue at a time, after the measured report of the previous step
-(`scripts/link_scjn_snapshots.py`) has been reviewed. The ladder has two
+(`scripts/link_scjn_snapshots.py`) has been reviewed. The ladder has three
 rules. Rule 1, `RULE_UNIQUE_SAME_DAY_TITLE`, is the strictest: it reads titles
-only. Rule 2, `RULE_UNIQUE_SAME_DAY_TEXT`, is for the notes whose title never
-names the law (an amount update published in a "Resolución Miscelánea
-Fiscal"): it reads the notes' full text, which the caller must supply. An
+only. Rules 2 and 3 are for the snapshots no title names and read the notes'
+full text, which the caller must supply: rule 2,
+`RULE_UNIQUE_SAME_DAY_DECREE_TEXT`, only the text of the notes titled DECRETO
+or LEY (a decree that reforms many laws at once names them in its text, not in
+its title); rule 3, `RULE_UNIQUE_SAME_DAY_TEXT`, the text of every note of the
+day (an amount update published in a "Resolución Miscelánea Fiscal"). An
 absent link is worth more than a wrong one, and the report says what that
 strictness costs.
 
@@ -45,7 +48,9 @@ from scjn.release import markdown_de_snapshot
 
 #: Rule 1, the first and strictest rule of the ladder.
 RULE_UNIQUE_SAME_DAY_TITLE = "unique_same_day_title"
-#: Rule 2, which reads the full text of the day's notes.
+#: Rule 2, which reads the full text of the day's DECRETO and LEY notes.
+RULE_UNIQUE_SAME_DAY_DECREE_TEXT = "unique_same_day_decree_text"
+#: Rule 3, which reads the full text of every note of the day.
 RULE_UNIQUE_SAME_DAY_TEXT = "unique_same_day_text"
 
 #: Why a snapshot is linked, or is not. Exactly one per snapshot.
@@ -54,8 +59,13 @@ REASON_DATE_NOT_IN_TITLES = "date_not_in_titles"
 REASON_NO_TITLE_NAMES_IT = "no_title_names_it"
 REASON_SEVERAL_TITLES_NAME_IT = "several_titles_name_it"
 REASON_SAME_DAY_SNAPSHOTS = "same_day_snapshots"
-#: Rule 2 applied (no title of the day opens with DECRETO or LEY, every note's
-#: text is at hand) and no text, or more than one, cites the instrument.
+#: Rule 2 applied (the day has DECRETO or LEY notes and all their texts are at
+#: hand) and none of them, or more than one, cites the instrument. Several is
+#: final; none sends the snapshot on to rule 3.
+REASON_NO_DECREE_TEXT_CITES_IT = "no_decree_text_cites_it"
+REASON_SEVERAL_DECREE_TEXTS_CITE_IT = "several_decree_texts_cite_it"
+#: Rule 3 applied (every note's text is at hand) and no text, or more than one,
+#: cites the instrument.
 REASON_NO_TEXT_CITES_IT = "no_text_cites_it"
 REASON_SEVERAL_TEXTS_CITE_IT = "several_texts_cite_it"
 
@@ -66,6 +76,8 @@ REASONS = (
     REASON_NO_TITLE_NAMES_IT,
     REASON_SEVERAL_TITLES_NAME_IT,
     REASON_SAME_DAY_SNAPSHOTS,
+    REASON_NO_DECREE_TEXT_CITES_IT,
+    REASON_SEVERAL_DECREE_TEXTS_CITE_IT,
     REASON_NO_TEXT_CITES_IT,
     REASON_SEVERAL_TEXTS_CITE_IT,
 )
@@ -185,55 +197,102 @@ def unique_same_day_title(
 
 def opens_with_decreto_or_ley(titulo: str) -> bool:
     """Whether the first word of the normalized title is ``decreto`` or
-    ``ley``: the note is a decree or a law, and names what it reforms in its
-    title (rule 2 leaves those days to rule 1)."""
+    ``ley``: the note is a decree or a law. Rule 2 reads the text of exactly
+    these notes."""
     words = normalize_title(titulo).split()
     return bool(words) and words[0] in ("decreto", "ley")
 
 
-def unique_same_day_text(
-    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
-) -> SnapshotLink | None:
-    """Rule 2 (`RULE_UNIQUE_SAME_DAY_TEXT`): A snapshot that no title names is
-    linked to a DOF note when no title of that day opens with DECRETO or LEY,
-    the full text of every note of that day is at hand, and exactly one of
-    those texts contains the instrument's name.
-
-    The text travels on the day's `records` as an optional ``"texto"`` key,
-    the note's Markdown (``None`` or ``""`` means the note has no digital
-    text and cites nothing). Returns ``None``, "does not apply, the previous
-    record stands", unless `previous` is the record rule 1 left with
-    `REASON_NO_TITLE_NAMES_IT`, no title of the day opens with DECRETO or LEY
-    (`opens_with_decreto_or_ley`) and every record carries ``"texto"``. When it
-    applies: exactly one citing text links the snapshot (`candidates` is that
-    `codNota`); several give `REASON_SEVERAL_TEXTS_CITE_IT` with all of them as
-    `candidates`, never picking by how often a text cites the name; none give
-    `REASON_NO_TEXT_CITES_IT`. "Cites" is `names_instrument` on the text, the
-    test rule 1 applies to titles: no fuzzy matching, no name variants.
-    """
-    if previous is None or previous.reason != REASON_NO_TITLE_NAMES_IT:
-        return None
-    if any(opens_with_decreto_or_ley(r["titulo"]) for r in records):
-        return None
-    if any("texto" not in r for r in records):
-        return None
-    candidates = sorted({
+def _cites(nombre: str, records: list[dict]) -> list[int]:
+    """The `codNota` of every record whose ``"texto"`` contains `nombre`
+    (`names_instrument`), sorted and without repeats. A note whose text is
+    ``None`` or empty has no digital text and cites nothing."""
+    return sorted({
         int(r["codNota"]) for r in records if r["texto"] and names_instrument(nombre, r["texto"])
     })
+
+
+def _text_link(snapshot: dict, records: list[dict], candidates: list[int], rule: str,
+               no_reason: str, several_reason: str) -> SnapshotLink:
+    """The outcome of a text rule: linked to the one citing note, or unlinked
+    with `several_reason` / `no_reason`, `candidates` filled either way."""
     link = SnapshotLink(
         archivo=snapshot["archivo"], fecha_publicacion=snapshot["fecha_publicacion"],
         candidates=candidates,
     )
     if not candidates:
-        link.reason = REASON_NO_TEXT_CITES_IT
+        link.reason = no_reason
     elif len(candidates) > 1:
-        link.reason = REASON_SEVERAL_TEXTS_CITE_IT
+        link.reason = several_reason
     else:
         link.codNota = candidates[0]
-        link.rule = RULE_UNIQUE_SAME_DAY_TEXT
+        link.rule = rule
         link.reason = REASON_LINKED
         link.titulo = next(r["titulo"] for r in records if int(r["codNota"]) == link.codNota)
     return link
+
+
+def unique_same_day_decree_text(
+    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
+) -> SnapshotLink | None:
+    """Rule 2 (`RULE_UNIQUE_SAME_DAY_DECREE_TEXT`): A snapshot that no title
+    names is linked to a DOF note of that day whose title opens with DECRETO or
+    LEY when the full text of every such note is at hand and exactly one of
+    those texts contains the instrument's name.
+
+    The text travels on the day's `records` as an optional ``"texto"`` key,
+    the note's Markdown (``None`` or ``""`` means the note has no digital
+    text and cites nothing); only the DECRETO and LEY notes need one here.
+    Returns ``None``, "does not apply, the previous record stands", unless
+    `previous` is the record rule 1 left with `REASON_NO_TITLE_NAMES_IT`, the day
+    has at least one note whose title opens with DECRETO or LEY
+    (`opens_with_decreto_or_ley`) and each of them carries ``"texto"``. When it
+    applies: exactly one citing text links the snapshot (`candidates` is that
+    `codNota`); several give `REASON_SEVERAL_DECREE_TEXTS_CITE_IT` with all of
+    them as `candidates` (final: rule 3 does not try it), never picking by how
+    often a text cites the name; none give `REASON_NO_DECREE_TEXT_CITES_IT`,
+    and rule 3 is tried. "Cites" is `names_instrument` on the text, the test
+    rule 1 applies to titles: no fuzzy matching, no name variants.
+    """
+    if previous is None or previous.reason != REASON_NO_TITLE_NAMES_IT:
+        return None
+    decrees = [r for r in records if opens_with_decreto_or_ley(r["titulo"])]
+    if not decrees or any("texto" not in r for r in decrees):
+        return None
+    return _text_link(
+        snapshot, decrees, _cites(nombre, decrees), RULE_UNIQUE_SAME_DAY_DECREE_TEXT,
+        REASON_NO_DECREE_TEXT_CITES_IT, REASON_SEVERAL_DECREE_TEXTS_CITE_IT,
+    )
+
+
+def unique_same_day_text(
+    nombre: str, snapshot: dict, records: list[dict], snapshot_dates: list[str], previous=None
+) -> SnapshotLink | None:
+    """Rule 3 (`RULE_UNIQUE_SAME_DAY_TEXT`): A snapshot still unlinked, because
+    no title names it and no DECRETO or LEY note cites it, is linked to a DOF
+    note when the full text of every note of that day is at hand and exactly
+    one of those texts contains the instrument's name.
+
+    Works on every day, with or without a decree, so the note it links may not
+    be a decree at all (the report says which). Returns ``None``, "does not
+    apply, the previous record stands", unless `previous` carries
+    `REASON_NO_TITLE_NAMES_IT` or `REASON_NO_DECREE_TEXT_CITES_IT` (never
+    `REASON_SEVERAL_DECREE_TEXTS_CITE_IT`) and every record of the day carries
+    ``"texto"``. When it applies: exactly one citing text links the snapshot
+    (`candidates` is that `codNota`); several give `REASON_SEVERAL_TEXTS_CITE_IT`
+    with all of them as `candidates`, never picking by how often a text cites
+    the name; none give `REASON_NO_TEXT_CITES_IT`.
+    """
+    if previous is None or previous.reason not in (
+        REASON_NO_TITLE_NAMES_IT, REASON_NO_DECREE_TEXT_CITES_IT
+    ):
+        return None
+    if not records or any("texto" not in r for r in records):
+        return None
+    return _text_link(
+        snapshot, records, _cites(nombre, records), RULE_UNIQUE_SAME_DAY_TEXT,
+        REASON_NO_TEXT_CITES_IT, REASON_SEVERAL_TEXTS_CITE_IT,
+    )
 
 
 #: The ladder, in the order the rules are tried. A rule takes the
@@ -244,8 +303,11 @@ def unique_same_day_text(
 #: ladder stops; unlinked, carrying why it did not, in which case that record
 #: replaces `previous` and the next rule is tried; or ``None``, "this rule does
 #: not apply here", in which case `previous` (and its reason and candidates)
-#: stands. A later issue adds a rule by appending one function here.
-RULES = (unique_same_day_title, unique_same_day_text)
+#: stands. Rules 2 and 3 each look at `previous.reason` to decide whether they
+#: apply, which is how a final reason (`several_decree_texts_cite_it`) keeps rule
+#: 3 away and how a day whose full texts were not fetched keeps the reason rule 2
+#: left. A later issue adds a rule by appending one function here.
+RULES = (unique_same_day_title, unique_same_day_decree_text, unique_same_day_text)
 
 
 def link_instrument(

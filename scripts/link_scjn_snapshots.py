@@ -252,21 +252,18 @@ def _day_key(day: str) -> dt.date:
     return dt.datetime.strptime(day, "%d-%m-%Y").date()
 
 
-def needed_days(results: dict[str, CollectionResult], titles_by_date: dict,
-                text_collections: list[str]) -> list[str]:
-    """The days (``DD-MM-YYYY``, oldest first) whose notes' texts rule 2
-    needs: those on which a snapshot of one of `text_collections` was left
-    with `no_title_names_it` and no title opens with DECRETO or LEY."""
+def needed_days(results: dict[str, CollectionResult], text_collections: list[str],
+                reasons: tuple[str, ...]) -> list[str]:
+    """The days (``DD-MM-YYYY``, oldest first) on which a snapshot of one of
+    `text_collections` has one of `reasons`: the days whose notes' texts a text
+    rule could still use."""
     days = set()
     for coleccion in text_collections:
         result = results.get(coleccion)
         if result is None:
             continue
         for _, _, link in _all_snapshots(result):
-            if link.reason != sl.REASON_NO_TITLE_NAMES_IT:
-                continue
-            records = titles_by_date.get(link.fecha_publicacion, [])
-            if not any(sl.opens_with_decreto_or_ley(r["titulo"]) for r in records):
+            if link.reason in reasons:
                 days.add(link.fecha_publicacion)
     return sorted(days, key=_day_key)
 
@@ -292,6 +289,11 @@ def write_cached_text(notes_dir: Path, cod_nota: int, text: str | None) -> None:
     partial.replace(destination)
 
 
+def _tier_summary(stats: TextStats) -> str:
+    return (f"{stats.complete_days}/{stats.needed_days} days complete, {stats.fetched} fetched, "
+            f"{stats.cached} cached, {stats.no_text} with no digital text, {stats.failed} failed")
+
+
 def default_fetcher(cod_nota: int, fecha: dt.date) -> str | None:
     """A note's Markdown through `nota2md.builder.get_document` (SIDOF, the DOF
     website as fallback; the network), ``None`` when it has no digital text.
@@ -314,9 +316,14 @@ def default_fetcher(cod_nota: int, fecha: dt.date) -> str | None:
 def load_texts(
     days: list[str], titles_by_date: dict, notes_dir: Path, fetcher, *, fetch: bool = True,
     clock=time.monotonic, max_seconds: float | None = None, log=lambda message: None,
+    select=None, start: float | None = None,
 ) -> tuple[dict[int, str | None], TextStats]:
-    """The texts of every note of `days`, as ``codNota -> markdown or None``
-    (``None``: no digital text), and what it took.
+    """The texts of the notes of `days`, as ``codNota -> markdown or None``
+    (``None``: no digital text), and what it took. `select(record)` narrows
+    which notes of a day are wanted (all of them by default; the DECRETO and
+    LEY notes for rule 2); a day is complete when every wanted note has a
+    result. `start` is the `clock()` reading `max_seconds` counts from (now by
+    default), so two calls can share one budget.
 
     Each note is read from the `notes_dir` cache or, unless `fetch` is false,
     fetched with ``fetcher(codNota, date)`` and cached. A fetch that raises is
@@ -327,12 +334,14 @@ def load_texts(
     note has a result."""
     stats = TextStats(needed_days=len(days))
     texts: dict[int, str | None] = {}
-    start = clock()
+    start = clock() if start is None else start
     processed = 0
     for day in days:
         fecha = _day_key(day)
         complete = True
-        for cod_nota in sorted({int(r["codNota"]) for r in titles_by_date.get(day, [])}):
+        wanted = sorted({int(r["codNota"]) for r in titles_by_date.get(day, [])
+                         if select is None or select(r)})
+        for cod_nota in wanted:
             stats.notes += 1
             found, text = read_cached_text(notes_dir, cod_nota)
             if found:
@@ -503,8 +512,8 @@ def unlinked_sample_table(
     return "\n".join(lines)
 
 
-def _stats_line(stats: TextStats) -> str:
-    line = (f"Note texts (rule 2): {stats.needed_days} days needed them, {stats.complete_days} "
+def _stats_line(label: str, stats: TextStats) -> str:
+    line = (f"{label}: {stats.needed_days} days needed them, {stats.complete_days} "
             f"are complete ({stats.pending_days} pending); {stats.notes} notes in those days, "
             f"{stats.fetched} fetched, {stats.cached} read from the cache, {stats.no_text} "
             f"with no digital text, {stats.failed} fetches failed.")
@@ -513,31 +522,44 @@ def _stats_line(stats: TextStats) -> str:
     return line
 
 
-def rule_two_links_table(results: dict[str, CollectionResult]) -> str:
-    """Part (e): every link made by rule 2, in every collection."""
-    lines = ["| collection | instrument | nombre | archivo | codNota | DOF title |",
-             "|---|---|---|---|---|---|"]
+def _title_class(titulo) -> str:
+    return "yes" if titulo and sl.opens_with_decreto_or_ley(titulo) else "no"
+
+
+def text_links_table(results: dict[str, CollectionResult], rule: str) -> str:
+    """Part (e): every link made by `rule` (rule 2 or rule 3), in every
+    collection. The rule 3 table has a column saying whether the linked note's
+    title opens with DECRETO or LEY: rule 3 may link a note that is not a decree
+    and a person should read those first."""
+    extra = rule == sl.RULE_UNIQUE_SAME_DAY_TEXT
+    header = ["collection", "instrument", "nombre", "archivo", "codNota", "DOF title"]
+    if extra:
+        header.append("title opens with DECRETO or LEY")
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     n = 0
     for coleccion, result in results.items():
         for key, nombre, link in _all_snapshots(result):
-            if link.rule == sl.RULE_UNIQUE_SAME_DAY_TEXT:
+            if link.rule == rule:
                 n += 1
-                lines.append("| " + " | ".join([
-                    coleccion, _cell(key), _cell(nombre), _cell(link.archivo),
-                    str(link.codNota), _cell(link.titulo)]) + " |")
+                row = [coleccion, _cell(key), _cell(nombre), _cell(link.archivo),
+                       str(link.codNota), _cell(link.titulo)]
+                if extra:
+                    row.append(_title_class(link.titulo))
+                lines.append("| " + " | ".join(row) + " |")
     if not n:
-        lines.append("| (none) | | | | | |")
+        lines.append("| (none) |" + " |" * (len(header) - 1))
     return "\n".join(lines)
 
 
-def several_texts_table(results: dict[str, CollectionResult], titles_by_date: dict) -> str:
-    """Part (f): every snapshot left with `several_texts_cite_it`, with each
-    candidate's `codNota` and title."""
+def several_texts_table(results: dict[str, CollectionResult], titles_by_date: dict,
+                        reason: str = sl.REASON_SEVERAL_TEXTS_CITE_IT) -> str:
+    """Part (f): every snapshot left with `reason` (`several_decree_texts_cite_it`
+    or `several_texts_cite_it`), with each candidate's `codNota` and title."""
     lines = ["| collection | instrument | nombre | archivo | candidates |", "|---|---|---|---|---|"]
     n = 0
     for coleccion, result in results.items():
         for key, nombre, link in _all_snapshots(result):
-            if link.reason != sl.REASON_SEVERAL_TEXTS_CITE_IT:
+            if link.reason != reason:
                 continue
             n += 1
             by_cod = {int(r["codNota"]): r["titulo"]
@@ -551,13 +573,19 @@ def several_texts_table(results: dict[str, CollectionResult], titles_by_date: di
     return "\n".join(lines)
 
 
+#: The reasons part (f) lists in full, which part (d) therefore does not sample.
+_LISTED_IN_FULL = (sl.REASON_SEVERAL_DECREE_TEXTS_CITE_IT, sl.REASON_SEVERAL_TEXTS_CITE_IT)
+
+
 def build_report(
     results: dict[str, CollectionResult], titles_by_date: dict, *, sample: int, seed,
-    generado: str, text_stats: TextStats | None = None,
+    generado: str, text_stats: dict[str, TextStats] | None = None,
 ) -> str:
-    """The whole REPORT.md: the summary, the two lists of rule 2 and the
-    per-collection parts, in order."""
-    text_stats = text_stats or TextStats()
+    """The whole REPORT.md: the summary, the lists of the text rules and the
+    per-collection parts, in order. `text_stats` maps ``"decree"`` (tier a,
+    the DECRETO and LEY notes of rule 2) and ``"all"`` (tier b, every note of
+    the day, rule 3) to what fetching their texts came to."""
+    text_stats = text_stats or {}
     out = [
         "# SCJN snapshot to DOF note links",
         "",
@@ -574,15 +602,31 @@ def build_report(
         "`not_cached` counts instruments whose tarball is not in the cache "
         "(skipped, not in the snapshot counts).",
         "",
-        _stats_line(text_stats),
+        _stats_line("Note texts, tier (a), DECRETO and LEY notes (rule 2)",
+                    text_stats.get("decree", TextStats())),
         "",
-        "## (e) Every link made by `unique_same_day_text`",
+        _stats_line("Note texts, tier (b), every note of the day (rule 3)",
+                    text_stats.get("all", TextStats())),
         "",
-        rule_two_links_table(results),
+        "## (e) Every link made by the text rules",
         "",
-        "## (f) Every snapshot with reason `several_texts_cite_it`",
+        "### (e1) `unique_same_day_decree_text` (rule 2)",
         "",
-        several_texts_table(results, titles_by_date),
+        text_links_table(results, sl.RULE_UNIQUE_SAME_DAY_DECREE_TEXT),
+        "",
+        "### (e2) `unique_same_day_text` (rule 3)",
+        "",
+        text_links_table(results, sl.RULE_UNIQUE_SAME_DAY_TEXT),
+        "",
+        "## (f) Every snapshot with several citing texts",
+        "",
+        "### (f1) `several_decree_texts_cite_it`",
+        "",
+        several_texts_table(results, titles_by_date, sl.REASON_SEVERAL_DECREE_TEXTS_CITE_IT),
+        "",
+        "### (f2) `several_texts_cite_it`",
+        "",
+        several_texts_table(results, titles_by_date, sl.REASON_SEVERAL_TEXTS_CITE_IT),
     ]
     for coleccion, result in results.items():
         out += ["", f"## {coleccion}", "", f"### (b) Instruments with the most unlinked snapshots", "",
@@ -590,7 +634,7 @@ def build_report(
                 f"### (c) {sample} linked snapshots, to check by eye", "",
                 linked_sample_table(result, sample, seed)]
         for reason in REASONS:
-            if reason in (sl.REASON_LINKED, sl.REASON_SEVERAL_TEXTS_CITE_IT):
+            if reason == sl.REASON_LINKED or reason in _LISTED_IN_FULL:
                 continue  # linked: part (c); several texts: all listed in part (f)
             out += ["", f"### (d) {sample} snapshots with reason `{reason}`", "",
                     unlinked_sample_table(result, reason, titles_by_date, sample, seed)]
@@ -605,7 +649,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         description="Link every cached SCJN snapshot to the DOF note that published it "
         "(rule ladder of nota2md.snapshot_links) and write the link files and REPORT.md. "
         "Reads the scjn and dofjson caches; fetches the texts of some DOF notes "
-        "(rule 2) unless --no-fetch."
+        "(rules 2 and 3) unless --no-fetch."
     )
     parser.add_argument("--outdir", type=Path, default=DEFAULT_OUTDIR,
                         help="where <collection>.json.gz and REPORT.md are written "
@@ -625,9 +669,13 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--text-collection", action="append",
                         choices=sorted(COLLECTION_BY_CLI_NAME),
                         help="collection whose snapshots may need the full text of a day's notes "
-                        "(rule 2); repeatable (default: laws only)")
+                        "(rules 2 and 3); repeatable (default: laws only)")
     parser.add_argument("--no-fetch", action="store_true",
                         help="never fetch a note text: use only <outdir>/notes/, no network at all")
+    parser.add_argument("--decree-texts-only", action="store_true",
+                        help="fetch only the texts of the DECRETO and LEY notes (rule 2, tier a); "
+                        "the texts of every note of a day (rule 3, tier b) are read from "
+                        "<outdir>/notes/ but not fetched")
     parser.add_argument("--max-fetch-seconds", type=float, default=None, metavar="N",
                         help="stop fetching note texts after N seconds and link with what is "
                         "complete (rerun to continue: fetched texts are cached)")
@@ -683,26 +731,52 @@ def run(
             for c in names
         }
 
-    # First pass: no texts on the records, so rule 2 applies nowhere and the
-    # result is rule 1's. It says which days need their notes' texts.
+    # First pass: no texts on the records, so rules 2 and 3 apply nowhere and
+    # the result is rule 1's. It says which days need their notes' texts.
     results = link_all(titles)
     text_names = [COLLECTION_BY_CLI_NAME[c] for c in (args.text_collection or ["laws"])]
-    days = needed_days(results, titles, text_names)
-    text_stats = TextStats()
-    if days:
-        log(f"rule 2 needs the notes of {len(days)} days")
-        texts, text_stats = load_texts(
-            days, titles, args.outdir / NOTES_DIRNAME, fetcher or default_fetcher,
-            fetch=not args.no_fetch, clock=clock, max_seconds=args.max_fetch_seconds, log=log,
-        )
-        log(f"  texts: {text_stats.complete_days}/{text_stats.needed_days} days complete, "
-            f"{text_stats.fetched} fetched, {text_stats.cached} cached, {text_stats.failed} failed")
+    notes_dir = args.outdir / NOTES_DIRNAME
+    fetch_one = fetcher or default_fetcher
+    start = clock()
+    stats_by_tier = {}
+
+    def keep_text_collections(new):
         # Only the text collections get the texts: a collection nobody asked
-        # texts for keeps rule 1's answer, even on a day whose texts are at hand
-        # because another collection needed them.
-        with_texts = link_all(add_texts(titles, days, texts))
-        results = {c: with_texts[c] if c in text_names else results[c] for c in names}
-        titles = add_texts(titles, days, texts)
+        # texts for keeps its earlier answer, even on a day whose texts are at
+        # hand because another collection needed them.
+        return {c: new[c] if c in text_names else results[c] for c in names}
+
+    # Tier (a), the cheap one, first so a bounded run finishes it: the DECRETO
+    # and LEY notes of every day on which a snapshot no title names, for rule 2.
+    days_a = needed_days(results, text_names, (sl.REASON_NO_TITLE_NAMES_IT,))
+    texts_a: dict = {}
+    if days_a:
+        log(f"rule 2 needs the DECRETO and LEY notes of {len(days_a)} days")
+        texts_a, stats_by_tier["decree"] = load_texts(
+            days_a, titles, notes_dir, fetch_one, fetch=not args.no_fetch, clock=clock,
+            max_seconds=args.max_fetch_seconds, log=log, start=start,
+            select=lambda r: sl.opens_with_decreto_or_ley(r["titulo"]),
+        )
+        log(f"  tier (a): {_tier_summary(stats_by_tier['decree'])}")
+        titles_a = add_texts(titles, days_a, texts_a)
+        results = keep_text_collections(link_all(titles_a))
+    # Tier (b): every note of every day on which a snapshot is still unlinked
+    # for lack of a title or a DECRETO/LEY text that names it, for rule 3.
+    # --decree-texts-only reads the cache for it and fetches nothing.
+    days_b = needed_days(results, text_names,
+                         (sl.REASON_NO_TITLE_NAMES_IT, sl.REASON_NO_DECREE_TEXT_CITES_IT))
+    if days_b:
+        log(f"rule 3 needs every note of {len(days_b)} days")
+        texts_b, stats_by_tier["all"] = load_texts(
+            days_b, titles, notes_dir, fetch_one,
+            fetch=not (args.no_fetch or args.decree_texts_only), clock=clock,
+            max_seconds=args.max_fetch_seconds, log=log, start=start,
+        )
+        log(f"  tier (b): {_tier_summary(stats_by_tier['all'])}")
+        titles = add_texts(add_texts(titles, days_a, texts_a), days_b, texts_b)
+        results = keep_text_collections(link_all(titles))
+    elif days_a:
+        titles = add_texts(titles, days_a, texts_a)
     generado = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     args.outdir.mkdir(parents=True, exist_ok=True)
     for c, result in results.items():
@@ -714,7 +788,7 @@ def run(
             shutil.copyfile(written, store / written.name)
             log(f"installed {store / written.name}")
     report = build_report(results, titles, sample=args.sample, seed=args.seed,
-                          generado=generado, text_stats=text_stats)
+                          generado=generado, text_stats=stats_by_tier)
     (args.outdir / "REPORT.md").write_text(report, encoding="utf-8")
     log(f"wrote {args.outdir / 'REPORT.md'}")
     return results, titles, summary_table(results)
