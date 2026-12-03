@@ -36,6 +36,22 @@ can contain a law's name while publishing another instrument (`REGLAMENTO DE LA
 LEY DE AGUAS NACIONALES` contains the law's name), and rule 1 does not guard
 against it; the linked sample of the report is where a person looks for it.
 
+## The gate: `before_digital_text`
+
+The DOF has digital text from 2 January 1973 (`DIGITAL_TEXT_START`). Measured on the
+`existeHtml` flag of every titled note of the whole `notas-archivo` cache: two stray
+notes carry it before that date, 1973 has 86.9% of its notes (4,198 of 4,829) and
+its first days are 02-01-1973 (4 of 4), 03-01-1973 (1 of 1), 04-01-1973 (5 of 6)
+and 05-01-1973 (59 of 59); 1976 is the worst later year (57.3%), 1987 has 71.6%,
+1990-1998 are 96% to 99.5%, and 1999 on is 100%. So the text exists from 1973,
+is incomplete until 1998 and complete from 1999; "pre-1999" is where the coverage
+reaches 100%, not where it starts.
+
+A snapshot dated before 1973 that no title names therefore ends
+`before_digital_text`, final: no rule that reads text can apply to it, and
+nothing is fetched for its day. Rule 1 is untouched, so a snapshot before 1973
+that a title names is linked as always.
+
 ## Rule 2: `unique_same_day_decree_text`
 
 Some decrees reform many laws at once and name them in their text, not in their
@@ -44,7 +60,8 @@ the text of the day's DECRETO and LEY notes for them.
 
 > A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name.
 
-It is tried only on a snapshot rule 1 left with `no_title_names_it`, and only on a
+It is tried only on a snapshot rule 1 left with `no_title_names_it` and dated from
+2 January 1973 on, and only on a
 day with a note whose title opens with DECRETO or LEY. The text test is the one
 rule 1 applies to titles (accents, case and punctuation folded, word boundaries),
 with no fuzzy matching and no name variants. When several decrees cite the law
@@ -60,7 +77,7 @@ its Anexos. Rule 3 reads the full text of every note of the day for them.
 
 > A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.
 
-It works on every day, with or without a decree, so the note it links may not be
+It works on every day from 2 January 1973 on, with or without a decree, so the note it links may not be
 a decree at all; the report says whether each linked note's title opens with
 DECRETO or LEY, so a person reads those first. When several notes of the day cite
 the law (`several_texts_cite_it`) the snapshot is not linked and is not resolved
@@ -85,6 +102,7 @@ one reason says why:
 | `no_title_names_it` | no same-day title contains the instrument's name |
 | `several_titles_name_it` | two or more same-day titles do |
 | `same_day_snapshots` | the instrument has two or more snapshots on that date |
+| `before_digital_text` | no title names it and the snapshot is dated before 02-01-1973, when the DOF has no digital text (final) |
 | `no_decree_text_cites_it` | rule 2 applied and no DECRETO or LEY note's text cites the instrument |
 | `several_decree_texts_cite_it` | rule 2 applied and two or more of them cite it (final) |
 | `no_text_cites_it` | rule 3 applied and no note's text cites the instrument |

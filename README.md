@@ -259,7 +259,7 @@ dict passed in is never mutated:
 documento = get_document(nota=fetch_nota(5793655))
 ```
 
-A note with no digital text (scanned, pre-1999ish) comes back with
+A note with no digital text (scanned: the DOF has digital text from 2 January 1973, incomplete until 1998 (about one note in eight missing in 1973-1989) and complete from 1999) comes back with
 `cadenaContenido` as it was — `None` or empty, and no error raised. It is not
 silently OCR'd: OCR is `document2md`'s heavy path, and `legal_provisions` already
 owns the decision of when to take it. `html_to_markdown` itself stays public,
@@ -388,7 +388,10 @@ its title: *A snapshot that no title names is linked to a DOF note of that day w
 without a decree (an amount update published in a "Resolución Miscelánea Fiscal"): *A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.* Every
 snapshot gets exactly one reason, linked or not: `linked`, `date_not_in_titles`,
 `no_title_names_it`, `several_titles_name_it`, `same_day_snapshots`, `no_decree_text_cites_it`,
-`several_decree_texts_cite_it`, `no_text_cites_it` or `several_texts_cite_it`. A link records its rule, its
+`several_decree_texts_cite_it`, `no_text_cites_it`, `several_texts_cite_it` or `before_digital_text`.
+The last is final and comes from the date: the DOF has digital text only from 2 January 1973
+(`DIGITAL_TEXT_START`), so a snapshot dated earlier that no title names ends there, and rules 2 and 3
+are tried only from that day on. A link records its rule, its
 `codNota` and the note's title; an unlinked snapshot records its candidates.
 
 The links are one gzip JSON per SCJN collection (`leyes`, `reglamentos`, `lineamientos`,

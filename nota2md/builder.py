@@ -119,7 +119,8 @@ def get_document(cod_nota: int | None = None, fecha: dt.date | None = None,
     record already in hand (`nota=`), the call is pure and offline; the dict
     passed in is never mutated, a copy is returned.
 
-    A note with no digital text (scanned, pre-1999ish) comes back with
+    A note with no digital text (scanned: the DOF has digital text from 2 January
+    1973, incomplete until 1998 and complete from 1999) comes back with
     `cadenaContenido` left as it was — None or empty, and no error. It is not
     silently OCR'd: OCR is document2md's heavy path, and legal_provisions() already
     owns the decision of when to take it.

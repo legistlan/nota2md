@@ -21,7 +21,8 @@ seeded samples of linked and unlinked snapshots. It reads the `scjn` caches
 ends the run with exit status 2 and the command that fills it.
 
 The one thing it fetches from the network is the full text of some DOF notes,
-for rules 2 and 3. Every note is fetched with `get_document` (SIDOF, the DOF
+for rules 2 and 3, never for a day before 2 January 1973 (the DOF has no digital
+text then; see [Linking](linking.qmd)). Every note is fetched with `get_document` (SIDOF, the DOF
 website as fallback) and cached under `<outdir>/notes/`, one file per `codNota`,
 with an empty `<codNota>.empty` marker for a note with no digital text (a SIDOF
 record with no text counts as such). A failed fetch is counted and not cached, so
@@ -58,15 +59,17 @@ all.
 Links nothing and changes no rule: it is the evidence the next rule is planned
 from. For every snapshot of `<outdir>/<collection>.json.gz` with one of the
 `--reason`s (default `no_text_cites_it`: no note of the day contains the
-instrument's name word for word) it looks for the name *approximately* in the
+instrument's name word for word, and `before_digital_text`: dated before the DOF
+has digital text, so only titles can be examined) it looks for the name *approximately* in the
 titles and in the texts of the day's notes, with token-level `difflib` matching
 (no new dependency), to find out whether the law was renamed, is cited by a
 nickname or an acronym, or is called by other words. It is offline: it reads the
 link file, the note texts cached by `link_scjn_snapshots.py` under
 `<outdir>/notes/` and the DOF titles, and cannot fetch anything.
 
-Each snapshot gets one cause, decided in this order: `day_without_digital_text`
-(no note of the day has text, so only titles can be examined), `near_match` (best
+Each snapshot gets one cause, decided in this order: `before_digital_text` (from the
+snapshot's reason), `day_without_digital_text` (a day from 1973 on whose notes
+all lack text, so only titles can be examined), `near_match` (best
 score 0.85 or more: a renamed law or a wording variant), `acronym_only` (the
 acronym of the name is found), `partial_match` (0.6 to 0.85: an older, shorter or
 different name that needs a person) and `no_match`. It writes two files into

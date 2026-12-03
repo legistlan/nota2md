@@ -18,7 +18,8 @@ header means exactly that.
 It is one package of the Legistlan project (the `legistlan` organization), the one a caller reaches
 for first: it requires `scjn>=0.7.0` and `dofjson>=0.5.0` from PyPI and re-exports their entry
 points; nothing in either imports back from it. `document2md` is its optional `ocr` extra
-(`document2md>=0.3.0`), imported lazily, for notes predating the HTML era (pre-1999). It was
+(`document2md>=0.3.0`), imported lazily, for the notes with no digital text (the DOF has it from 2 January 1973, incomplete
+until 1998 with about one note in eight missing in 1973-1989, complete from 1999). It was
 `packages/nota2md` of a monorepo until 11 November 2026 (monorepo commit `f403872b1`); this
 repository is that history filtered to the package, its three scripts, its documentation page and
 the notes of its one release, so `git log` and `git blame` reach the first commit. A `#N` in a
@@ -59,8 +60,11 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
   A snapshot is linked by a ladder of named rules, one rule per issue; the ladder has three rules.
   Rule 1, `unique_same_day_title` (a snapshot is linked to the DOF note published on its
   `fecha_publicacion` whose title contains the instrument's `nombre`, when it is the only such note
-  that day and the instrument has no other snapshot that day), reads titles only. Rules 2 and 3
-  are for the snapshots no title names and read the notes' full text. Rule 2,
+  that day and the instrument has no other snapshot that day), reads titles only. A gate follows
+  it: the DOF has no digital text before `DIGITAL_TEXT_START` (2 January 1973: measured on `existeHtml`,
+  two stray notes earlier, 86.9% of 1973, complete from 1999), so a snapshot dated earlier that no
+  title names ends `before_digital_text`, final, and no rule that reads text is tried on it. Rules 2
+  and 3 are for the snapshots no title names, dated from that day on, and read the notes' full text. Rule 2,
   `unique_same_day_decree_text`: "A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name." (a decree that reforms many laws at once names
   them in its text, not its title); several citing decrees are `several_decree_texts_cite_it`,
   final, never picked by how often they cite, and rule 3 does not see them. Rule 3,
@@ -120,17 +124,18 @@ gitignored `scripts/scjn/` or `--outdir`. A human runs every publish step.
   instruments, seeded samples of linked and unlinked snapshots, every link of rules 2 and 3, every
   `several_decree_texts_cite_it` and `several_texts_cite_it` snapshot) to `--outdir`; `--install` copies the files into the link
   store. A person reads the report before the next rule is planned. It reads caches, and reaches the
-  network only to fetch the texts of the notes rules 2 and 3 need (`nota2md.builder.get_document`),
+  network only to fetch the texts of the notes rules 2 and 3 need (`nota2md.builder.get_document`;
+  never for a day before 02-01-1973, and `REPORT.md` counts every outcome before and from that date),
   for `laws` unless `--text-collection` adds others, cached under `<outdir>/notes/` so a rerun
   fetches only what is missing. Two tiers, the cheap one first: (a) the DECRETO and LEY notes of
   every day a snapshot no title names (rule 2); (b) every note of every day still unlinked (rule 3).
   `--decree-texts-only` fetches tier (a) only and reads tier (b) from the cache; `--no-fetch` keeps
   it offline; `--max-fetch-seconds` bounds the whole fetching.
 - `diagnose_unlinked_snapshots.py` says why the rules left snapshots unlinked (by default the
-  `no_text_cites_it` ones). Offline, stdlib `difflib` only, it links nothing and changes no rule: it
+  `no_text_cites_it` and `before_digital_text` ones). Offline, stdlib `difflib` only, it links nothing and changes no rule: it
   reads `<outdir>/<coleccion>.json.gz`, the note texts under `<outdir>/notes/` and the DOF titles, and
   matches each instrument's name approximately (token-level `SequenceMatcher`) in the day's titles and
-  texts. It decides one cause per snapshot (`day_without_digital_text`, `near_match`,
+  texts. It decides one cause per snapshot (`before_digital_text`, `day_without_digital_text`, `near_match`,
   `acronym_only`, `partial_match`, `no_match`) and writes `FOLLOWUP.md` (counts, the name variants
   found per instrument, the options to link them with their reach, one table per instrument) and
   `followup.csv`, whose `verified_codNota` and `comment` columns are a person's and survive a rerun.

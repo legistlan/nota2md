@@ -245,7 +245,10 @@ each link records the rule that made it and the note's title, and every
 snapshot is kept with the reason it was or was not linked. There are three rules
 today: rule 1, the strictest, reads titles only; rule 2 reads the full text of
 the day's DECRETO and LEY notes; rule 3 reads the full text of every note of the
-day.
+day. Between rule 1 and rule 2 a gate, ``before_digital_text``, ends a snapshot
+dated before ``DIGITAL_TEXT_START`` (2 January 1973, when the DOF starts to have
+digital text) that no title names: final, and no rule that reads text is tried on
+it.
 ``scripts/link_scjn_snapshots.py`` runs them over the five SCJN collections
 (offline with ``--no-fetch``; otherwise it fetches note texts, for ``laws``, the
 DECRETO and LEY notes first) and
@@ -325,6 +328,17 @@ notes are not linked, and none is not linked either. A day whose records lack a
 >>> del day["28-12-2025"][0]["texto"]
 >>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
 'no_title_names_it'
+
+A snapshot dated before 2 January 1973 that no title names ends
+``before_digital_text``, whatever the texts say, and rules 2 and 3 never see it:
+
+>>> from nota2md.snapshot_links import DIGITAL_TEXT_START
+>>> DIGITAL_TEXT_START.isoformat()
+'1973-01-02'
+>>> day = {"01-01-1973": [{"codNota": 1, "titulo": "AVISO", "texto": "cita el Código Fiscal de la Federación"}]}
+>>> snapshot = {"archivo": "01-01-1973.md", "fecha_publicacion": "01-01-1973"}
+>>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
+'before_digital_text'
 
 .. automodule:: nota2md.snapshot_links
    :members:
