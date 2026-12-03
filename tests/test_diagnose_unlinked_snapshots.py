@@ -132,6 +132,13 @@ class TestCauses(unittest.TestCase):
         self.assertEqual(d.best_score, 1.0)
         self.assertEqual(dz.name_variants([item]), {})
 
+    def test_a_generic_head_alone_is_not_a_variant(self):
+        d = dz.diagnose_snapshot("LEY de Minería", [rec(1, "Aviso", "conforme a la ley de minas y otros")])
+        item = dz.Item("leyes", "lmin", "LEY de Minería", "a.md", "01-01-2000", "no_text_cites_it", d)
+        item.diagnosis.text_candidates = [dz.Candidate(1, "Aviso", 0.85, "ley de", "text")]
+
+        self.assertEqual(dz.name_variants([item]), {})
+
     def test_a_note_with_texto_none_is_tolerated_among_others(self):
         d = dz.diagnose_snapshot(LGAMVLV, [rec(1, "Aviso", None),
                                            rec(2, "Resolución", "sobre una cosa distinta por completo")])

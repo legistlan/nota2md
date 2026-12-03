@@ -442,12 +442,16 @@ def _key_order(key: str):
 def name_variants(items: list[Item]) -> dict[str, Counter]:
     """Per instrument, the phrases matched at VARIANT_MIN or more, counted in
     snapshots (each snapshot contributes its best phrase once): the candidate
-    historical names a person confirms. An exact citation is not a variant."""
+    historical names a person confirms. An exact citation is not a variant, and
+    neither is a phrase made only of a generic head ("ley de", measured on the short
+    names `lmin`, `lfd`, `lih`)."""
     variants: dict[str, Counter] = {}
     for item in items:
         best = item.diagnosis.best
         if best is None or best.score < VARIANT_MIN or best.score >= 0.999:
             continue
+        if all(t in STOPWORDS or t in HEAD_WORDS for t in best.phrase.split()):
+            continue   # "ley de", "ley federal de": a generic head names no law
         variants.setdefault((item.coleccion, item.instrumento), Counter())[best.phrase] += 1
     return variants
 
