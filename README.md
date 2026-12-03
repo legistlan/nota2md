@@ -26,8 +26,9 @@ entry points, and nothing in either imports back from it.
 > any more (the `scjn-leyes` index has no `codNota` section and a law's tarball has no `indice.json`
 > or `notas/`), so `scjn>=` is now `0.7.0` and `nota2md` owns the link. The new
 > `nota2md.snapshot_links` links a snapshot to a DOF note with a ladder of named rules, one rule
-> per issue; the first and strictest is `unique_same_day_title`, the second `unique_same_day_text`
-> (it reads the full text of a day's notes), and every link records the rule that made it and the
+> per issue; the first and strictest is `unique_same_day_title`, the second
+> `unique_same_day_decree_text` (it reads the full text of the day's DECRETO and LEY notes), the
+> third `unique_same_day_text` (the full text of every note of the day), and every link records the rule that made it and the
 > note's title. `scripts/link_scjn_snapshots.py` runs the ladder over the five SCJN collections
 > (offline with `--no-fetch`; it otherwise fetches note texts for `laws`) and writes one link file
 > per collection and a report. The link files
@@ -378,15 +379,16 @@ corpus this way never holds more than one law in memory.
 #### The link between a snapshot and its DOF note
 
 A `codNota` is a DOF concept, so the link lives here, in `nota2md.snapshot_links`, and not in
-`scjn`. A snapshot is linked by a ladder of named rules, one rule per issue; today there are two.
+`scjn`. A snapshot is linked by a ladder of named rules, one rule per issue; today there are three.
 Rule 1, `unique_same_day_title`: *A snapshot is linked to a DOF note when that note was published on the
 snapshot's `fecha_publicacion`, its title contains the instrument's name, it is the only note of
 that day whose title does, and the instrument has no other snapshot dated that day.* Rule 2,
-`unique_same_day_text`, is for the notes whose title never names the law (an amount update
-published in a "Resolución Miscelánea Fiscal"): *A snapshot that no title names is linked to a DOF note when no title of that day opens with DECRETO or LEY, the full text of every note of that day is at hand, and exactly one of those texts contains the instrument's name.* Every
+`unique_same_day_decree_text`, is for a decree that reforms many laws and names them in its text, not
+its title: *A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name.* Rule 3, `unique_same_day_text`, works on every day, with or
+without a decree (an amount update published in a "Resolución Miscelánea Fiscal"): *A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.* Every
 snapshot gets exactly one reason, linked or not: `linked`, `date_not_in_titles`,
-`no_title_names_it`, `several_titles_name_it`, `same_day_snapshots`, `no_text_cites_it` or
-`several_texts_cite_it`. A link records its rule, its
+`no_title_names_it`, `several_titles_name_it`, `same_day_snapshots`, `no_decree_text_cites_it`,
+`several_decree_texts_cite_it`, `no_text_cites_it` or `several_texts_cite_it`. A link records its rule, its
 `codNota` and the note's title; an unlinked snapshot records its candidates.
 
 The links are one gzip JSON per SCJN collection (`leyes`, `reglamentos`, `lineamientos`,
@@ -685,9 +687,10 @@ Four scripts live here because what they produce or read is this package's own:
   SCJN collections (`laws`, `regulations`, `guidelines`, `treaties`, `bylaws`) and writes
   one `<collection>.json.gz` link file per collection and a `REPORT.md` (a summary table, the
   instruments with the most unlinked snapshots, seeded samples of linked and unlinked
-  snapshots, and every link of rule 2). It reaches the network only to fetch the texts of the notes
-  rule 2 needs (for `laws` unless `--text-collection` adds others), cached under
-  `<outdir>/notes/`; `--no-fetch` keeps it offline, `--max-fetch-seconds N` bounds the fetching.
+  snapshots, and every link of rules 2 and 3). It reaches the network only to fetch the texts of the
+  notes rules 2 and 3 need (for `laws` unless `--text-collection` adds others), cached under
+  `<outdir>/notes/`, the DECRETO and LEY notes first; `--decree-texts-only` fetches only those,
+  `--no-fetch` keeps it offline, `--max-fetch-seconds N` bounds the fetching.
   `--install` also copies the files into the link store `legal_provisions` reads.
 - `scripts/enlaza_scjn_legislacion.py` (the legacy linker, `nota2md.linking`) matches every SCJN snapshot a crawl downloaded to the DOF
   `codNota` that published it (`nota2md.linking`), writing one `indice.json` per law. It is step 4

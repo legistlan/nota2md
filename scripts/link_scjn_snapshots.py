@@ -25,23 +25,29 @@ is dated on are kept in memory); and it runs `nota2md.snapshot_links
   linked snapshots with the DOF title they were linked to, for a person to
   check by eye; (d) per collection a seeded sample of the snapshots of each
   reason they were not linked, with their candidates; (e) every link made by
-  rule 2, `unique_same_day_text`, and (f) every snapshot left with
-  `several_texts_cite_it`, since both are few and a person must read them
-  all; and a line of how many days needed note texts and how many are
-  complete. Table (a) is also the last thing printed.
+  rule 2, `unique_same_day_decree_text`, and by rule 3, `unique_same_day_text`
+  (with a column saying whether the linked note's title opens with DECRETO or
+  LEY), and (f) every snapshot left with `several_decree_texts_cite_it` or
+  `several_texts_cite_it`, since all are few and a person must read them all;
+  and two lines of how many days needed note texts and how many are complete.
+  Table (a) is also the last thing printed.
 
-Rule 2 needs the full text of every note of a day. After rule 1, the days
-that need it are those on which a snapshot of a ``--text-collection``
-(default: ``laws`` only) has `no_title_names_it` and no title opens with
-DECRETO or LEY. Every note of those days is fetched with
+Rules 2 and 3 need the full text of notes, in two tiers fetched in this order
+(for the ``--text-collection``s, default ``laws`` only), the ladder running
+again after each. Tier (a), for rule 2: the DECRETO and LEY notes of every day
+on which a snapshot has `no_title_names_it` after rule 1. Tier (b), for rule 3:
+every note of every day on which a snapshot has `no_title_names_it` or
+`no_decree_text_cites_it` after rule 2. Notes are fetched with
 `nota2md.builder.get_document` (SIDOF, the DOF website as fallback) and cached
 under ``<outdir>/notes/``: ``<codNota>.md`` holds its Markdown and
 ``<codNota>.empty`` records "fetched, no digital text", so nothing is fetched
 twice and a rerun fetches only what is missing. A failed fetch is counted and
-not cached, and leaves its day without complete texts (rule 2 then does not
-apply to it). ``--max-fetch-seconds N`` stops fetching cleanly after N seconds
-and links with what is complete; ``--no-fetch`` uses only the cache. A day's
-notes are the titled notes of the ``notas-archivo`` titles.
+not cached, and leaves its day without complete texts (the rule then does not
+apply to it). ``--decree-texts-only`` fetches tier (a) only and reads tier (b)
+from the cache; ``--max-fetch-seconds N`` stops fetching cleanly after N seconds
+(one budget for both tiers) and links with what is complete; ``--no-fetch`` uses
+only the cache. A day's notes are the titled notes of the ``notas-archivo``
+titles.
 
 The report is the deliverable: a person reads it before the next rule is
 planned, so a low number is a finding, not something to patch over here.

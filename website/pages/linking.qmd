@@ -36,26 +36,39 @@ can contain a law's name while publishing another instrument (`REGLAMENTO DE LA
 LEY DE AGUAS NACIONALES` contains the law's name), and rule 1 does not guard
 against it; the linked sample of the report is where a person looks for it.
 
-## Rule 2: `unique_same_day_text`
+## Rule 2: `unique_same_day_decree_text`
+
+Some decrees reform many laws at once and name them in their text, not in their
+title ("Decreto por el que se reforman diversas Leyes Federales"). Rule 2 reads
+the text of the day's DECRETO and LEY notes for them.
+
+> A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name.
+
+It is tried only on a snapshot rule 1 left with `no_title_names_it`, and only on a
+day with a note whose title opens with DECRETO or LEY. The text test is the one
+rule 1 applies to titles (accents, case and punctuation folded, word boundaries),
+with no fuzzy matching and no name variants. When several decrees cite the law
+the snapshot is not linked (`several_decree_texts_cite_it`), the result is final
+and rule 3 does not try it, and it is not resolved by how often each cites it.
+When none cites it (`no_decree_text_cites_it`), rule 3 is tried.
+
+## Rule 3: `unique_same_day_text`
 
 Some notes never name the law in their title: an amount the SCJN updates "por
 Miscelánea Fiscal" is published in a "Resolución Miscelánea Fiscal para 2026" or
-its Anexos. Rule 2 reads the notes' full text for them.
+its Anexos. Rule 3 reads the full text of every note of the day for them.
 
-> A snapshot that no title names is linked to a DOF note when no title of that
-> day opens with DECRETO or LEY, the full text of every note of that day is at
-> hand, and exactly one of those texts contains the instrument's name.
+> A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.
 
-It is tried only on a snapshot rule 1 left with `no_title_names_it`; the days
-with a DECRETO or LEY title (omnibus decrees) are left to rule 1's reason. The
-text test is the one rule 1 applies to titles (accents, case and punctuation
-folded, word boundaries), with no fuzzy matching and no name variants. When
-several notes of the day cite the law the snapshot is not linked and is not
-resolved by how often each cites it: on a real day the right note cites the law
-least. The texts come from the DOF itself, fetched by
-`scripts/link_scjn_snapshots.py` for `laws` (see [Scripts](scripts.qmd)); a note
-with no digital text cites nothing, and a day whose texts are not all at hand
-keeps rule 1's reason.
+It works on every day, with or without a decree, so the note it links may not be
+a decree at all; the report says whether each linked note's title opens with
+DECRETO or LEY, so a person reads those first. When several notes of the day cite
+the law (`several_texts_cite_it`) the snapshot is not linked and is not resolved
+by how often each cites it: on a real day the right note cites the law least.
+The texts come from the DOF itself, fetched by `scripts/link_scjn_snapshots.py`
+for `laws` (see [Scripts](scripts.qmd)); a note with no digital text cites
+nothing, and a day whose texts are not all at hand keeps the reason the earlier
+rules left.
 
 ## Every snapshot gets a record and a reason
 
@@ -67,13 +80,15 @@ one reason says why:
 
 | Reason | Meaning |
 |---|---|
-| `linked` | rule 1 or rule 2 held |
+| `linked` | a rule held |
 | `date_not_in_titles` | the titles have no note at all on that date |
 | `no_title_names_it` | no same-day title contains the instrument's name |
 | `several_titles_name_it` | two or more same-day titles do |
 | `same_day_snapshots` | the instrument has two or more snapshots on that date |
-| `no_text_cites_it` | rule 2 applied and no note's text cites the instrument |
-| `several_texts_cite_it` | rule 2 applied and two or more notes' texts cite it |
+| `no_decree_text_cites_it` | rule 2 applied and no DECRETO or LEY note's text cites the instrument |
+| `several_decree_texts_cite_it` | rule 2 applied and two or more of them cite it (final) |
+| `no_text_cites_it` | rule 3 applied and no note's text cites the instrument |
+| `several_texts_cite_it` | rule 3 applied and two or more notes' texts cite it |
 
 ## The link files and the report
 
@@ -87,8 +102,8 @@ collections are linked and reported, while `legal_provisions` reads the `leyes`
 file only. With no link file it answers from the DOF, silently.
 
 The same script writes `REPORT.md`: a table of reasons per collection, every
-link rule 2 made and every `several_texts_cite_it` snapshot (few, and all to be
-read by a person), the instruments with the most unlinked snapshots, and seeded
+link rules 2 and 3 made and every snapshot with several citing texts (few, and all
+to be read by a person), the instruments with the most unlinked snapshots, and seeded
 random samples of linked and unlinked snapshots to check by eye.
 
 ## What a `codNota` is used for

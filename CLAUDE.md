@@ -56,15 +56,17 @@ commit message, a comment or a docstring is an issue of the monorepo, where thos
   wrong pages.
 - **Linking** (`nota2md.snapshot_links`) is the one SCJN-adjacent concern kept here: a `codNota` is
   a DOF concept, and `scjn` (0.7.0 holds SCJN data only) imports no sibling and returns no `codNota`.
-  A snapshot is linked by a ladder of named rules, one rule per issue; the ladder has two rules.
+  A snapshot is linked by a ladder of named rules, one rule per issue; the ladder has three rules.
   Rule 1, `unique_same_day_title` (a snapshot is linked to the DOF note published on its
   `fecha_publicacion` whose title contains the instrument's `nombre`, when it is the only such note
-  that day and the instrument has no other snapshot that day), reads titles only. Rule 2,
-  `unique_same_day_text`, is for the notes whose title never names the law (amounts updated in a
-  "Resolución Miscelánea"): a snapshot that no title names is linked when no title of that day opens
-  with DECRETO or LEY, the full text of every note of that day is at hand and exactly one text
-  contains the `nombre`; several citing texts are `several_texts_cite_it`, never picked by how
-  often they cite. A rule returns a record or `None` ("does not apply", the previous record
+  that day and the instrument has no other snapshot that day), reads titles only. Rules 2 and 3
+  are for the snapshots no title names and read the notes' full text. Rule 2,
+  `unique_same_day_decree_text`: "A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name." (a decree that reforms many laws at once names
+  them in its text, not its title); several citing decrees are `several_decree_texts_cite_it`,
+  final, never picked by how often they cite, and rule 3 does not see them. Rule 3,
+  `unique_same_day_text`: "A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name." It works on every day, with or without a decree, so it may
+  link a note that is not a decree (an amount update published in a "Resolución Miscelánea"); several
+  citing texts are `several_texts_cite_it`. A rule returns a record or `None` ("does not apply", the previous record
   stands). A link records its rule, its `codNota` and the note's title; every snapshot, linked or
   not, carries one reason. A rule is
   added one issue at a time, after the report of the previous step (`scripts/link_scjn_snapshots.py`)
@@ -115,12 +117,15 @@ gitignored `scripts/scjn/` or `--outdir`. A human runs every publish step.
 
 - `link_scjn_snapshots.py` runs the ladder of `nota2md.snapshot_links` over the five cached SCJN
   collections and writes one link file per collection and `REPORT.md` (summary table, most unlinked
-  instruments, seeded samples of linked and unlinked snapshots, every rule 2 link, every
-  `several_texts_cite_it` snapshot) to `--outdir`; `--install` copies the files into the link
+  instruments, seeded samples of linked and unlinked snapshots, every link of rules 2 and 3, every
+  `several_decree_texts_cite_it` and `several_texts_cite_it` snapshot) to `--outdir`; `--install` copies the files into the link
   store. A person reads the report before the next rule is planned. It reads caches, and reaches the
-  network only to fetch the texts of the notes rule 2 needs (`nota2md.builder.get_document`),
+  network only to fetch the texts of the notes rules 2 and 3 need (`nota2md.builder.get_document`),
   for `laws` unless `--text-collection` adds others, cached under `<outdir>/notes/` so a rerun
-  fetches only what is missing; `--no-fetch` keeps it offline and `--max-fetch-seconds` bounds it.
+  fetches only what is missing. Two tiers, the cheap one first: (a) the DECRETO and LEY notes of
+  every day a snapshot no title names (rule 2); (b) every note of every day still unlinked (rule 3).
+  `--decree-texts-only` fetches tier (a) only and reads tier (b) from the cache; `--no-fetch` keeps
+  it offline; `--max-fetch-seconds` bounds the whole fetching.
 - `enlaza_scjn_legislacion.py` (the legacy linker) is step 4 of `scjn`'s crawl process (that repository's
   `fetch_scjn_legislacion.py` crawls, its packaging scripts build the release): it links every
   snapshot of a crawled law to its `codNota` and writes `indice.json` per law, saving the DOF

@@ -242,11 +242,13 @@ snapshots on one hand, DOF titles on the other — so it lives here rather
 than in :py:mod:`scjn` (which holds SCJN data only): a ``codNota`` is a DOF
 concept. A snapshot is linked by a ladder of named rules, one rule per issue,
 each link records the rule that made it and the note's title, and every
-snapshot is kept with the reason it was or was not linked. There are two rules
-today: rule 1, the strictest, reads titles only; rule 2 is for the notes whose
-title never names the law and reads the full text of a day's notes.
+snapshot is kept with the reason it was or was not linked. There are three rules
+today: rule 1, the strictest, reads titles only; rule 2 reads the full text of
+the day's DECRETO and LEY notes; rule 3 reads the full text of every note of the
+day.
 ``scripts/link_scjn_snapshots.py`` runs them over the five SCJN collections
-(offline with ``--no-fetch``; otherwise it fetches note texts, for ``laws``) and
+(offline with ``--no-fetch``; otherwise it fetches note texts, for ``laws``, the
+DECRETO and LEY notes first) and
 writes the link files and a report a person reviews before the next rule is
 planned. The files live under
 :py:data:`nota2md.cache.CACHE_DIR` ``/scjn-dof-links/`` and are read back by
@@ -276,11 +278,32 @@ instrument links nothing):
 >>> link.codNota, link.rule, link.reason, link.candidates
 (None, None, 'several_titles_name_it', [11, 12])
 
-Rule 2 reads the text of every note of the day, which travels on the records as
-a ``"texto"`` key. On a day shaped like a Miscelánea publication (no title opens
-with DECRETO or LEY, none names the law), the one note whose text cites the
-instrument is the link; two citing notes are not linked, and no citing note is
-not linked either. A day whose records lack a ``"texto"`` is left to rule 1:
+Rules 2 and 3 read the text of the day's notes, which travels on the records as
+a ``"texto"`` key (``None`` for a note with no digital text). Rule 2: *A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name.*
+On an omnibus-decree day, the one decree whose text cites the instrument is the
+link, even when other notes cite it too; two citing decrees are final
+(``several_decree_texts_cite_it``) and rule 3 never rescues them:
+
+>>> day = {"08-06-2016": [
+...     {"codNota": 1, "titulo": "Decreto por el que se reforman diversas Leyes Federales",
+...      "texto": "se reforma la Ley de la Industria"},
+...     {"codNota": 2, "titulo": "Decreto por el que se reforma otra cosa", "texto": "nada"},
+...     {"codNota": 3, "titulo": "AVISO", "texto": "también cita la Ley de la Industria"},
+... ]}
+>>> snapshot = {"archivo": "08-06-2016.md", "fecha_publicacion": "08-06-2016"}
+>>> link = link_instrument("LEY de la Industria", [snapshot], day)[0]
+>>> link.codNota, link.rule, link.reason
+(1, 'unique_same_day_decree_text', 'linked')
+>>> day["08-06-2016"][1]["texto"] = "también la Ley de la Industria"
+>>> link = link_instrument("LEY de la Industria", [snapshot], day)[0]
+>>> link.codNota, link.reason, link.candidates
+(None, 'several_decree_texts_cite_it', [1, 2])
+
+Rule 3: *A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.* It works on every day, on a day shaped like a Miscelánea
+publication (no decree) and on one with decrees that do not cite the law. The one
+note whose text cites the instrument is the link, whatever its title; two citing
+notes are not linked, and none is not linked either. A day whose records lack a
+``"texto"`` keeps the reason the earlier rules left:
 
 >>> day = {"28-12-2025": [
 ...     {"codNota": 1, "titulo": "Resolución Miscelánea Fiscal para 2026", "texto": "sin citas"},
