@@ -8,11 +8,15 @@ five.
 
 | Subcommand | Release | Owner | What nota2md does with it |
 |---|---|---|---|
-| `federal-laws` | [`scjn-leyes`](https://github.com/legistlan/scjn/releases/tag/scjn-leyes) | `scjn` | the SCJN path of `legal_provisions`, the four re-exported readers, the `codNota` linking |
+| `federal-laws` | [`scjn-leyes`](https://github.com/legistlan/scjn/releases/tag/scjn-leyes) | `scjn` | the SCJN path of `legal_provisions`, the four re-exported readers, the snapshots the `codNota` linking links |
 | `federal-regulations` | `scjn-reglamentos` | `scjn` | downloaded; read by nothing here |
 | `federal-guidelines` | `scjn-lineamientos` | `scjn` | downloaded; read by nothing here |
 | `international-treaties` | `scjn-tratados` | `scjn` | downloaded; read by nothing here |
 | `gazette-metadata` | [`notas-archivo`](https://github.com/legistlan/dofjson/releases/tag/notas-archivo) | `dofjson` | `legal_provisions_titles`; the DOF titles the linking matches against |
+
+The links between SCJN snapshots and DOF notes (`scjn-dof-links`, one file per SCJN
+collection) are destined for a release of this repository that does not exist yet;
+until then `scripts/link_scjn_snapshots.py --install` fills the local store.
 
 `all` runs the five, each into its own cache directory: a shorthand for five
 invocations, not a merge of the caches. See [Command line](cli.qmd) for

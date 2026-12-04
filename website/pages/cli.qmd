@@ -114,8 +114,8 @@ nota2md download all                       # all five, each into its own cache
 ### `--slug`
 
 On `federal-laws` and `all`: only this law's tarball, by slug, repeatable. Not
-given, every law the release publishes. The reverse index always comes along,
-since it is what resolves a `codNota` to a law.
+given, every law the release publishes. The index always comes along,
+since the readers need it to find a law.
 
 ```bash
 nota2md download federal-laws --slug lft --slug lfca

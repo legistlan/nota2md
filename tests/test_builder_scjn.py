@@ -93,6 +93,49 @@ class TestDespachador(unittest.TestCase):
         self.assertEqual(destino.name, "nota-4967917.md")
         self.assertIn("Cuerpo del decreto", destino.read_text())
 
+    def test_sin_archivo_de_enlaces_cae_al_dof_sin_advertencia(self):
+        # The normal state until a `scjn-dof-links` release exists (the
+        # autouse fixture of conftest.py points the cache at an empty
+        # directory): no link file is not a warning.
+        with patch("nota2md.builder.fetch_nota", return_value=NOTA_HTML), \
+                warnings.catch_warnings():
+            warnings.simplefilter("error")
+            destino = legal_provisions(4967917, self.outdir)
+
+        self.assertEqual(destino.name, "nota-4967917.md")
+
+    def test_con_un_archivo_de_enlaces_escribe_el_snapshot_sin_marcadores(self):
+        import io, tarfile
+        from nota2md import snapshot_links as sl
+
+        cache_nota2md = self.outdir / "n2md"
+        cache_scjn = self.outdir / "scjn"
+        (cache_scjn / "scjn-leyes").mkdir(parents=True)
+        crudo = SNAPSHOT_SCJN
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            data = crudo.encode("utf-8")
+            info = tarfile.TarInfo("lfca/05-01-1999.md")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        (cache_scjn / "scjn-leyes" / "lfca.tgz").write_bytes(buf.getvalue())
+        sl.write_links(
+            cache_nota2md / "scjn-dof-links", "leyes",
+            {"lfca": {"nombre": "LEY Federal de Cine", "snapshots": [
+                sl.SnapshotLink("05-01-1999.md", "05-01-1999", codNota=4967917,
+                                rule=sl.RULE_UNIQUE_SAME_DAY_TITLE, reason="linked")]}},
+            "g",
+        )
+
+        with patch.object(cache, "CACHE_DIR", cache_nota2md), \
+                patch("scjn.cache.CACHE_DIR", cache_scjn), \
+                patch("nota2md.builder.fetch_nota") as mock_nota:
+            destino = legal_provisions(4967917, self.outdir)
+
+        mock_nota.assert_not_called()
+        self.assertEqual(destino.name, "lfca-05-01-1999.md")
+        self.assertTrue(destino.read_text().startswith("fuente: scjn"))
+
     # --- source="dof" y los caminos concretos del DOF -------------------
 
     def test_dof_salta_la_scjn_aunque_haya_cobertura(self):

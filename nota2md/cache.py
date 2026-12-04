@@ -10,6 +10,7 @@ Layout on disk:
 
     <CACHE_DIR>/scjn-leyes/md/<slug>-<archivo>
     <CACHE_DIR>/dof/nota-<codNota>.md
+    <CACHE_DIR>/scjn-dof-links/<coleccion>.json.gz
 
 Since issue #209, the `scjn-leyes` release's own assets (`indice-global.json.gz`,
 `<slug>.tgz`, `SHA256SUMS.txt`) no longer live here — they moved to the `scjn`
@@ -23,6 +24,13 @@ own asset cache. `dof/` holds what `legal_provisions(codNota)` builds when
 the SCJN corpus does not cover the note (issue #165): a sibling of
 `scjn-leyes/`, not a subdirectory of it, because it does not come from that
 release and clearing the corpus must not take DOF text with it.
+
+`scjn-dof-links/` holds the link store `nota2md.snapshot_links` reads: the
+link of every SCJN snapshot to the DOF note that published it, one file per
+SCJN collection. It is data this package does not derive on demand: a person
+installs it (``scripts/link_scjn_snapshots.py --install``) until a
+``scjn-dof-links`` release of this repository exists, and a missing file means
+"no links", never an error.
 
 Freshness for `dof/nota-<codNota>.md`: none — it carries no version and the
 HTML/OCR it is built from can change, so it is rebuilt on every call. The
@@ -89,6 +97,10 @@ def resuelve_cache_dir(cache_dir) -> Path | None:
 #: directory. See the module docstring's layout diagram.
 SUBDIR_MD_SCJN = ("scjn-leyes", "md")
 SUBDIR_DOF = ("dof",)
+#: Where the SCJN-snapshot-to-`codNota` link files live (one gzip JSON per SCJN
+#: collection, see `nota2md.snapshot_links`), relative to the resolved cache
+#: directory.
+SUBDIR_LINKS = ("scjn-dof-links",)
 
 
 def directorio_de_salida(cache_dir, *partes) -> Path:

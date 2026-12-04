@@ -30,10 +30,13 @@ dependencies = [
     "requests>=2.31",
     # The SCJN side of this project (transport, catalogue, crawl state,
     # provenance header) moved to its own package (issue #206/#207);
-    # nota2md depends on it, never the reverse. 0.5.1 is the floor because
-    # the SCJN path strips the outline markers with `scjn.outline` and
-    # `markdown_de_snapshot(..., outline=False)`, both new in 0.5.1 (#291).
-    "scjn>=0.5.1",
+    # nota2md depends on it, never the reverse. 0.7.0 is the floor because
+    # it is the first release whose readers carry no `codNota`: the link
+    # from a snapshot to the DOF note that published it is `nota2md`'s own
+    # (`nota2md.snapshot_links`), and nothing here reads one off an `scjn`
+    # reader any more. (0.5.1 added `scjn.outline` and
+    # `markdown_de_snapshot(..., outline=False)`, which the SCJN path uses.)
+    "scjn>=0.7.0",
 ]
 dynamic = ['version']
 

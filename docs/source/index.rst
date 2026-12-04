@@ -27,8 +27,8 @@ to a name of theirs resolves there.
 DOF note or a consolidated federal law as Markdown, and its largest package
 — roughly 130
 top-level functions and classes across :py:mod:`nota2md.builder`,
-:py:mod:`nota2md.leyes`, :py:mod:`nota2md.linking`, :py:mod:`nota2md.cache`,
-:py:mod:`nota2md.html_converter` and :py:mod:`nota2md.cli` — and the one
+:py:mod:`nota2md.leyes`, :py:mod:`nota2md.snapshot_links`, :py:mod:`nota2md.linking`,
+:py:mod:`nota2md.cache`, :py:mod:`nota2md.html_converter` and :py:mod:`nota2md.cli` — and the one
 whose behaviour needs the most prose: :py:func:`~nota2md.builder.legal_provisions`
 answers from the SCJN's consolidated text of the whole law by default and
 only falls back to the DOF's own source; its release assets are cached in
@@ -44,15 +44,17 @@ and the readers themselves, are explained there; this page only keeps the
 four reader names below because they are still re-exported off
 :py:mod:`nota2md` (unchanged for a caller) and covers the one thing that is
 genuinely this package's own: matching an SCJN snapshot to the DOF
-``codNota`` that produced it (:py:mod:`nota2md.linking`), the seam between
+``codNota`` that produced it (:py:mod:`nota2md.snapshot_links`), the seam between
 the two sides that has to sit here rather than in :py:mod:`scjn`, since a
-``codNota`` is a DOF concept.
+``codNota`` is a DOF concept. No ``scjn`` reader returns one (``scjn`` 0.7.0
+holds SCJN data only).
 
 The sections below are ordered the way a note's Markdown actually gets
 built: :py:mod:`nota2md.builder` (the entry points, :py:func:`~nota2md.builder.legal_provisions`
 and :py:func:`~nota2md.builder.get_document`), the four ``scjn`` readers re-exported
-here, :py:mod:`nota2md.linking` (the ``codNota`` linking seam),
-:py:mod:`nota2md.leyes`
+here, :py:mod:`nota2md.snapshot_links` (the ``codNota`` link: a ladder of named
+rules, the link store and the lookup) and :py:mod:`nota2md.linking` (the first,
+legacy linker), :py:mod:`nota2md.leyes`
 (:py:func:`~nota2md.leyes.reconstruct_legal_provisions`, built on the DOF alone),
 :py:mod:`nota2md.cache` (the on-disk cache this package's own output uses),
 :py:mod:`nota2md.html_converter` (the one note-to-Markdown conversion step),
@@ -80,10 +82,29 @@ it would make the doctest job unaffordable.
 >>>
 >>> outdir = Path(tempfile.mkdtemp())
 
-:py:func:`~nota2md.builder.legal_provisions` answers ``codNota`` 5788357 — the
-reform that published ``lfca``'s only snapshot so far — from the SCJN by
-default, writing ``{slug}-{fecha}.md`` (the DOF path below writes
-``nota-{codNota}.md`` instead):
+:py:func:`~nota2md.builder.legal_provisions` answers from the SCJN only for a
+``codNota`` the ``leyes`` link file of :py:mod:`nota2md.snapshot_links` links
+to a snapshot; with no link file it goes to the DOF, silently. The examples
+below need that file, so they write a one-entry one into a scratch ``nota2md``
+cache directory first (``scripts/link_scjn_snapshots.py --install`` writes the real
+ones), linking ``codNota`` 5788357 — the reform that published ``lfca``'s
+only snapshot so far — to it. The ``scjn`` assets stay where ``scjn download``
+put them:
+
+>>> from nota2md import cache, snapshot_links
+>>> cache.CACHE_DIR = Path(tempfile.mkdtemp()) / "nota2md"
+>>> snapshot_links.clear_links_memo()
+>>> _ = snapshot_links.write_links(
+...     snapshot_links.links_directory(), "leyes",
+...     {"lfca": {"nombre": "LEY Federal de Cine y el Audiovisual", "snapshots": [
+...         snapshot_links.SnapshotLink(
+...             "22-05-2026.md", "22-05-2026", codNota=5788357,
+...             rule=snapshot_links.RULE_UNIQUE_SAME_DAY_TITLE, reason="linked")]}},
+...     "2026-11-24T00:00:00+00:00")
+
+With that, ``codNota`` 5788357 is answered from the SCJN by default, writing
+``{slug}-{fecha}.md`` (the DOF path below writes ``nota-{codNota}.md``
+instead):
 
 >>> nota2md.legal_provisions(5788357, outdir).name
 'lfca-22-05-2026.md'
@@ -149,30 +170,29 @@ transport underneath, and every other reader :py:mod:`scjn.release`
 publishes); this is only enough to confirm they still work the same from
 here.
 
-:py:func:`~scjn.release.download_scjn_leyes_index` reads the release's reverse
-index — every ``codNota`` the corpus can resolve, mapped to the law(s) it
-reforms — a few hundred KB against the corpus' 380 MB, and the one call
-:py:func:`~nota2md.builder.legal_provisions` makes to decide whether a note is
-covered at all:
+:py:func:`~scjn.release.download_scjn_leyes_index` reads the release's index —
+one entry per law with its name, tarball, snapshot count and SCJN
+classification — a few hundred KB against the corpus' 380 MB. It carries no
+``codNota``: the link from a snapshot to the DOF note that published it is
+:py:mod:`nota2md.snapshot_links`'s, below.
 
 >>> indice = nota2md.download_scjn_leyes_index()
 >>> sorted(indice.keys())
-['codNota', 'coleccion', 'generado', 'instrumentos']
+['coleccion', 'generado', 'instrumentos']
 >>> indice["coleccion"]
 'leyes'
->>> indice["codNota"][5788357]
-[{'slug': 'lfca', 'archivo': '22-05-2026.md', 'title_link_status': 'linked', 'content_diff_confirmed_codNota': None, 'content_diff_score': None}]
+>>> indice["instrumentos"]["lfca"]["nombre"], indice["instrumentos"]["lfca"]["snapshots"]
+('LEY Federal de Cine y el Audiovisual', 1)
 
 :py:func:`~scjn.release.download_scjn_leyes_corpus` reads one law's own tarball
-whole — every snapshot, its ``indice.json`` fields, and the DOF notes that
-were considered while linking it, so the link can be audited without going
-back to the network:
+whole — every snapshot with its file name, its ``fecha_publicacion`` and its
+Markdown, oldest first:
 
 >>> corpus = nota2md.download_scjn_leyes_corpus("lfca")
 >>> corpus["slug"]
 'lfca'
->>> [(s["codNota"], s["fecha_publicacion"]) for s in corpus["snapshots"]]
-[(5788357, '22-05-2026')]
+>>> [(s["archivo"], s["fecha_publicacion"]) for s in corpus["snapshots"]]
+[('22-05-2026.md', '22-05-2026')]
 
 :py:func:`~scjn.release.iter_current_federal_laws` yields the *current* text of
 every federal law the release publishes — one tarball opened, its newest
@@ -186,8 +206,8 @@ narrow it with ``--slug``:
 1
 >>> laws[0]["nombre"]
 'LEY Federal de Cine y el Audiovisual'
->>> laws[0]["codNota"]
-5788357
+>>> laws[0]["fecha_publicacion"]
+'22-05-2026'
 
 Each law carries its own ``materia``/``vigencia``/``resumen`` too — the
 SCJN's subject classification, in-force status and one-paragraph abstract,
@@ -208,29 +228,133 @@ own tarball (the default reads all ~315 of them, ~380 MB, for the
 >>> len(catalogo) > 100
 True
 >>> next(e for e in catalogo if e["abrev"] == "lfca")
-{'abrev': 'lfca', 'nombre': 'LEY Federal de Cine y el Audiovisual', 'materia': 'ADMINISTRATIVO', 'vigencia': 'VIGENTE'}
+{'abrev': 'lfca', 'nombre': 'LEY Federal de Cine y el Audiovisual', 'categoria_ordenamiento': 'LEY', 'ambito': 'FEDERAL', 'pais': 'MÉXICO', 'materia': 'ADMINISTRATIVO', 'vigencia': 'VIGENTE'}
 
 ``resumen`` is missing from that entry rather than null: the SCJN publishes
 no abstract for ``lfca``, and absent is how this catalogue says "no value"
 (issue #215).
 
-``nota2md.linking`` — the ``codNota`` linking seam
+``nota2md.snapshot_links`` — the ``codNota`` link
 ------------------------------------------------------
 
 The one SCJN-adjacent concern that legitimately needs both sides — SCJN
-snapshots on one hand, DOF titles on the other — so it stays here rather
-than moving into :py:mod:`scjn` (issue #206 section 5, #208): nothing on the
-SCJN side imports this module, and this is the only place in the project
-that knows how a snapshot becomes a ``codNota``. Matches every snapshot of a
-law (:py:func:`scjn.header.versiones_de_directorio`) against the DOF's own
-titles (:py:func:`~dofjson.titulos.legal_provisions_titles`) to produce a
-``codNota`` per snapshot; :py:func:`~nota2md.builder.legal_provisions`'s SCJN
-path resolves the other direction through the same module — a ``codNota``
-back to the snapshot it produced — calling :py:mod:`scjn.release`'s
-disk-first readers rather than the network (issue #209). Not part of
-:py:mod:`nota2md`'s ``__all__`` (a caller reaches it through
-``scripts/enlaza_scjn_legislacion.py`` or :py:func:`~nota2md.builder.legal_provisions`
-itself, not directly), so it is documented here without a standalone example.
+snapshots on one hand, DOF titles on the other — so it lives here rather
+than in :py:mod:`scjn` (which holds SCJN data only): a ``codNota`` is a DOF
+concept. A snapshot is linked by a ladder of named rules, one rule per issue,
+each link records the rule that made it and the note's title, and every
+snapshot is kept with the reason it was or was not linked. There are three rules
+today: rule 1, the strictest, reads titles only; rule 2 reads the full text of
+the day's DECRETO and LEY notes; rule 3 reads the full text of every note of the
+day. Between rule 1 and rule 2 a gate, ``before_digital_text``, ends a snapshot
+dated before ``DIGITAL_TEXT_START`` (2 January 1973, when the DOF starts to have
+digital text) that no title names: final, and no rule that reads text is tried on
+it.
+``scripts/link_scjn_snapshots.py`` runs them over the five SCJN collections
+(offline with ``--no-fetch``; otherwise it fetches note texts, for ``laws``, the
+DECRETO and LEY notes first) and
+writes the link files and a report a person reviews before the next rule is
+planned. The files live under
+:py:data:`nota2md.cache.CACHE_DIR` ``/scjn-dof-links/`` and are read back by
+:py:func:`~nota2md.snapshot_links.localiza_codNota`, the lookup
+:py:func:`~nota2md.builder.legal_provisions` makes on every ``source="auto"``
+call; with no link file it answers from the DOF. Not part of
+:py:mod:`nota2md`'s ``__all__``.
+
+Rule 1 on a hand-written day of three DOF titles needs no cache. The
+instrument below is named by exactly one of them, so its snapshot is linked;
+the second instrument is named by two, so it is not (and a note that names no
+instrument links nothing):
+
+>>> from nota2md.snapshot_links import link_instrument
+>>> day = {"05-01-1999": [
+...     {"codNota": 10, "titulo": "DECRETO por el que se reforma la Ley Federal de Cine"},
+...     {"codNota": 11, "titulo": "DECRETO por el que se reforma la Ley del Libro"},
+...     {"codNota": 12, "titulo": "ACUERDO sobre la Ley del Libro"},
+... ]}
+>>> snapshot = {"archivo": "05-01-1999.md", "fecha_publicacion": "05-01-1999"}
+>>> link = link_instrument("LEY Federal de Cine", [snapshot], day)[0]
+>>> link.codNota, link.rule, link.reason
+(10, 'unique_same_day_title', 'linked')
+>>> link.titulo
+'DECRETO por el que se reforma la Ley Federal de Cine'
+>>> link = link_instrument("Ley del Libro", [snapshot], day)[0]
+>>> link.codNota, link.rule, link.reason, link.candidates
+(None, None, 'several_titles_name_it', [11, 12])
+
+Rules 2 and 3 read the text of the day's notes, which travels on the records as
+a ``"texto"`` key (``None`` for a note with no digital text). Rule 2: *A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name.*
+On an omnibus-decree day, the one decree whose text cites the instrument is the
+link, even when other notes cite it too; two citing decrees are final
+(``several_decree_texts_cite_it``) and rule 3 never rescues them:
+
+>>> day = {"08-06-2016": [
+...     {"codNota": 1, "titulo": "Decreto por el que se reforman diversas Leyes Federales",
+...      "texto": "se reforma la Ley de la Industria"},
+...     {"codNota": 2, "titulo": "Decreto por el que se reforma otra cosa", "texto": "nada"},
+...     {"codNota": 3, "titulo": "AVISO", "texto": "también cita la Ley de la Industria"},
+... ]}
+>>> snapshot = {"archivo": "08-06-2016.md", "fecha_publicacion": "08-06-2016"}
+>>> link = link_instrument("LEY de la Industria", [snapshot], day)[0]
+>>> link.codNota, link.rule, link.reason
+(1, 'unique_same_day_decree_text', 'linked')
+>>> day["08-06-2016"][1]["texto"] = "también la Ley de la Industria"
+>>> link = link_instrument("LEY de la Industria", [snapshot], day)[0]
+>>> link.codNota, link.reason, link.candidates
+(None, 'several_decree_texts_cite_it', [1, 2])
+
+Rule 3: *A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.* It works on every day, on a day shaped like a Miscelánea
+publication (no decree) and on one with decrees that do not cite the law. The one
+note whose text cites the instrument is the link, whatever its title; two citing
+notes are not linked, and none is not linked either. A day whose records lack a
+``"texto"`` keeps the reason the earlier rules left:
+
+>>> day = {"28-12-2025": [
+...     {"codNota": 1, "titulo": "Resolución Miscelánea Fiscal para 2026", "texto": "sin citas"},
+...     {"codNota": 2, "titulo": "Anexos 4, 5 y 6 de la Resolución Miscelánea Fiscal",
+...      "texto": "conforme al Código Fiscal de la Federación"},
+...     {"codNota": 3, "titulo": "AVISO", "texto": None},
+... ]}
+>>> snapshot = {"archivo": "28-12-2025.md", "fecha_publicacion": "28-12-2025"}
+>>> link = link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0]
+>>> link.codNota, link.rule, link.reason, link.titulo
+(2, 'unique_same_day_text', 'linked', 'Anexos 4, 5 y 6 de la Resolución Miscelánea Fiscal')
+>>> day["28-12-2025"][0]["texto"] = "también cita el Código Fiscal de la Federación"
+>>> link = link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0]
+>>> link.codNota, link.reason, link.candidates
+(None, 'several_texts_cite_it', [1, 2])
+>>> day["28-12-2025"][0]["texto"] = day["28-12-2025"][1]["texto"] = "nada"
+>>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
+'no_text_cites_it'
+>>> del day["28-12-2025"][0]["texto"]
+>>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
+'no_title_names_it'
+
+A snapshot dated before 2 January 1973 that no title names ends
+``before_digital_text``, whatever the texts say, and rules 2 and 3 never see it:
+
+>>> from nota2md.snapshot_links import DIGITAL_TEXT_START
+>>> DIGITAL_TEXT_START.isoformat()
+'1973-01-02'
+>>> day = {"01-01-1973": [{"codNota": 1, "titulo": "AVISO", "texto": "cita el Código Fiscal de la Federación"}]}
+>>> snapshot = {"archivo": "01-01-1973.md", "fecha_publicacion": "01-01-1973"}
+>>> link_instrument("CÓDIGO Fiscal de la Federación", [snapshot], day)[0].reason
+'before_digital_text'
+
+.. automodule:: nota2md.snapshot_links
+   :members:
+   :private-members:
+   :undoc-members:
+
+``nota2md.linking`` — the first linker (legacy)
+------------------------------------------------------
+
+The first linker: title candidates, a DECRETO/LEY fallback, a content diff and
+a promotion step, driven by ``scripts/enlaza_scjn_legislacion.py``. It was hard
+to explain and is being replaced by the ladder of
+:py:mod:`nota2md.snapshot_links`, one rule per issue; it stays untouched until
+that ladder covers what it covered, as the reference the later rules are
+compared against. Not part of :py:mod:`nota2md`'s ``__all__``, so it is
+documented here without a standalone example.
 
 .. automodule:: nota2md.linking
    :members:

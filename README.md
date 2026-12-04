@@ -6,12 +6,12 @@
 One DOF note to Markdown. `legal_provisions(codNota)` returns the SCJN's consolidated text of the
 whole law at that reform when the `scjn-leyes` release covers the `codNota`, else the DOF's own
 HTML, image or PDF source (`source="dof"` forces it); `reconstruct_legal_provisions` replays a
-law's current text from its reform decrees; `nota2md.linking` matches an SCJN snapshot to the DOF
-`codNota` that produced it. The DOF (*Diario Oficial de la Federación*, read through
+law's current text from its reform decrees; `nota2md.snapshot_links` links an SCJN snapshot to the DOF
+`codNota` that published it, with a ladder of named rules (two so far). The DOF (*Diario Oficial de la Federación*, read through
 [`dofjson`](https://github.com/legistlan/dofjson)) is the official source of legal text; the SCJN
 (read through [`scjn`](https://github.com/legistlan/scjn)) is not, and `fuente: scjn` in a provenance
 header means exactly that. `nota2md` is one package of the Legistlan project and the one a caller
-reaches for first: it requires `scjn>=0.5.1` and `dofjson>=0.5.0` from PyPI and re-exports their
+reaches for first: it requires `scjn>=0.7.0` and `dofjson>=0.5.0` from PyPI and re-exports their
 entry points, and nothing in either imports back from it.
 
 ## Documentation
@@ -21,11 +21,27 @@ entry points, and nothing in either imports back from it.
 
 *The version notes in the blockquotes below are a changelog and keep the issue and rule numbers of the day they were written; `md2akn`'s `RULES.md` maps every old `md2akn` rule number to the present list.*
 
-> **v0.5.1 (unreleased):** a
+> **v0.6.0 (unreleased): the link from an SCJN snapshot to its DOF `codNota` is rebuilt, one rule at
+> a time** (issue #2). `scjn` 0.7.0 holds SCJN data only: none of its readers returns a `codNota`
+> any more (the `scjn-leyes` index has no `codNota` section and a law's tarball has no `indice.json`
+> or `notas/`), so `scjn>=` is now `0.7.0` and `nota2md` owns the link. The new
+> `nota2md.snapshot_links` links a snapshot to a DOF note with a ladder of named rules, one rule
+> per issue; the first and strictest is `unique_same_day_title`, the second
+> `unique_same_day_decree_text` (it reads the full text of the day's DECRETO and LEY notes), the
+> third `unique_same_day_text` (the full text of every note of the day), and every link records the rule that made it and the
+> note's title. `scripts/link_scjn_snapshots.py` runs the ladder over the five SCJN collections
+> (offline with `--no-fetch`; it otherwise fetches note texts for `laws`) and writes one link file
+> per collection and a report. The link files
+> are destined for a `scjn-dof-links` release of this repository that does not exist yet.
+> `legal_provisions` reads the `leyes` link file, and with no file it answers from the DOF, silently:
+> `source="auto"` answers differently than 0.5.x did, hence a minor step. `nota2md.linking` and
+> `scripts/enlaza_scjn_legislacion.py` are the legacy linker, untouched until the ladder replaces them.
+>
+> **v0.5.1:** a
 > snapshot `scjn` writes now carries the outline the SCJN's API states, one
 > `<!-- scjn:block ... -->` marker line before each block (`scjn.outline`). `nota2md`
 > reads the text, not the outline, so `legal_provisions`' SCJN path and the
-> `codNota` linking read the snapshot with the markers taken out
+> legacy `codNota` linking read the snapshot with the markers taken out
 > (`markdown_de_snapshot(..., outline=False)`, `scjn.outline.strip_markers`) and
 > return exactly what they always did. Both are new in `scjn` 0.5.1, so the
 > `scjn>=` floor is now `0.5.1`, and `scjn` 0.5.1 must reach PyPI before or
@@ -118,24 +134,28 @@ Oficial de la Federación) and the federal laws it publishes:
 | [`fetch_daily_legal_provisions`](#cutting-a-legal-provision-out-of-its-page) | a date (or a day already in hand) | that whole day's legal provisions as one flat list, each naming its `edicion` |
 | [`get_document`](#get_document--a-note-whose-text-is-already-markdown) | a legal provision's `codNota`, or a `get_nota` record already in hand | that same record, with `cadenaContenido` holding its **Markdown** instead of DOF HTML |
 | [`legal_provisions_titles`](#legal_provisions_titles--every-legal-provision-ever-published-as-titles) | nothing (reads the whole `notas-archivo` cache) | every legal provision ever published, as a stream of `codNota`+`titulo`+`fecha`+`codOrgaUno` records |
-| [`download_scjn_leyes_corpus`](#the-scjn-path--a-laws-consolidated-text-at-each-reform) | a law's `slug` | every snapshot of that law in the `scjn-leyes` release, with its `codNota` links, in memory |
-| [`download_scjn_leyes_index`](#the-scjn-path--a-laws-consolidated-text-at-each-reform) | nothing (reads one small release asset) | the reverse index `codNota → (law, snapshot)`, in memory |
+| [`download_scjn_leyes_corpus`](#the-scjn-path--a-laws-consolidated-text-at-each-reform) | a law's `slug` | every snapshot of that law in the `scjn-leyes` release (`archivo`, `fecha_publicacion`, Markdown), in memory |
+| [`download_scjn_leyes_index`](#the-scjn-path--a-laws-consolidated-text-at-each-reform) | nothing (reads one small release asset) | the release's index, one entry per law with its name, tarball and classification, in memory |
 | [`download_scjn_leyes_catalog`](#the-scjn-path--a-laws-consolidated-text-at-each-reform) | nothing (the index, plus one tarball per law for `actualizado`) | every federal law the release publishes, as `abrev`+`nombre`+`actualizado`+`materia`+`vigencia`+`resumen` |
 | [`iter_current_federal_laws`](#the-scjn-path--a-laws-consolidated-text-at-each-reform) | nothing (the release, read lazily) | the current text of every federal law, one snapshot per law, as a lazy iterator |
 
-They compose: `download_scjn_leyes_corpus` gets you the `codNota` list
-`reconstruct_legal_provisions` needs, and `reconstruct_legal_provisions` gets you a
+They compose: the `leyes` link file of `nota2md.snapshot_links` gives you a law's `codNota`
+list, which `reconstruct_legal_provisions` replays, and `reconstruct_legal_provisions` gets you a
 law's current text the same way `legal_provisions` gets you a single legal
 provision's — built from nothing but the DOF's own legal provisions, one
 Markdown file at a time.
 
 ```python
-from nota2md import download_scjn_leyes_corpus, legal_provisions, reconstruct_legal_provisions
+from nota2md import reconstruct_legal_provisions
+from nota2md.snapshot_links import read_links
 
-cpeum = download_scjn_leyes_corpus("cpeum")
-# one entry per reform, oldest first; `codNota` is None where the link could
-# not be established (see `title_link_status` in the same entry).
-historial = [s["codNota"] for s in cpeum["snapshots"] if s["codNota"]]
+# One entry per snapshot of the law, oldest first, linked or not: `codNota` is
+# None where no rule linked it (its `reason` says why). `read_links` returns
+# None until the link file is installed (see "The link between a snapshot and
+# its DOF note" below).
+links = read_links("leyes")
+cpeum = links["instrumentos"]["cpeum"]["snapshots"]
+historial = [s["codNota"] for s in cpeum if s["codNota"]]
 
 dest = reconstruct_legal_provisions(historial, "output", nombre_ley="CONSTITUCIÓN Política de los Estados Unidos Mexicanos")
 print(dest)
@@ -153,7 +173,7 @@ provision, from any of four sources:
 
 | Source | How | When |
 |---|---|---|
-| **SCJN** | Reads the law's consolidated text as it read right after this reform out of the `scjn-leyes` release — no DOF request at all. See [the SCJN path](#the-scjn-path--a-laws-consolidated-text-at-each-reform). | The default, whenever the corpus covers this `codNota` with a link we are certain of. `source="dof"` turns it off. |
+| **SCJN** | Reads the law's consolidated text as it read right after this reform out of the `scjn-leyes` release — no DOF request at all. See [the SCJN path](#the-scjn-path--a-laws-consolidated-text-at-each-reform). | The default, whenever the `leyes` link file links a snapshot to this `codNota`. `source="dof"` turns it off. |
 | **HTML** | Converts the legal provision's `cadenaContenido` HTML directly (a DOF-tailored BeautifulSoup converter). | The legal provision has digital text. Preferred: clean, already scoped to the one legal provision, no OCR. |
 | **Image** | Downloads the legal provision's scanned page image(s) via `dofjson`, OCRs them with `document2md`/mineru, then slices out the one legal provision. | Image-only legal provisions — or any legal provision, when you want the certified scanned original. |
 | **PDF** | Downloads the legal provision's own PDF (the edition PDF sliced to the legal provision's pages, via `dofjson.download_nota_pdf`), OCRs it with `document2md`/mineru, then slices out the one legal provision. | When you'd rather OCR a PDF than page images. |
@@ -239,7 +259,7 @@ dict passed in is never mutated:
 documento = get_document(nota=fetch_nota(5793655))
 ```
 
-A note with no digital text (scanned, pre-1999ish) comes back with
+A note with no digital text (scanned: the DOF has digital text from 2 January 1973, incomplete until 1998 (about one note in eight missing in 1973-1989) and complete from 1999) comes back with
 `cadenaContenido` as it was — `None` or empty, and no error raised. It is not
 silently OCR'd: OCR is `document2md`'s heavy path, and `legal_provisions` already
 owns the decision of when to take it. `html_to_markdown` itself stays public,
@@ -253,11 +273,12 @@ reform of every federal law, a snapshot of the law's consolidated text
 exactly as it read right after that reform; those snapshots are crawled —
 through the SCJN's own SCOW JSON API since issue #172, which replaced the
 legacy WebForms Buscador and, unlike it, indexes laws as new as the LEY
-FEDERAL DE CINE Y EL AUDIOVISUAL — matched to the DOF `codNota` that enacted
-them, and published as the
+FEDERAL DE CINE Y EL AUDIOVISUAL — and published as the
 [`scjn-leyes`](https://github.com/legistlan/scjn/releases/tag/scjn-leyes)
-release (315 laws, 3,724 snapshots). A `codNota` the release covers is
-answered straight out of it — which is what
+release, which holds SCJN data only: a snapshot's text and its dates, no `codNota`.
+The link from a snapshot to the DOF note that published it is `nota2md`'s own (see
+[the link](#the-link-between-a-snapshot-and-its-dof-note)). A `codNota` that link
+file links to a snapshot is answered straight out of the release — which is what
 [`reconstruct_legal_provisions`](#reconstruct_legal_provisions--a-laws-current-text-from-its-dof-legal-provisions)
 otherwise has to *infer* by replaying every reform decree in order.
 
@@ -286,10 +307,11 @@ legal_provisions(4967917, "output", source="dof")    # -> output/nota-4967917.md
 
 A `codNota` whose decree reformed several laws at once resolves to more than
 one law, and that raises `ValueError` listing the candidates rather than
-picking one; say which with `instrumento="<slug>"`. A `codNota` the corpus
-does not cover, an asset not published yet, or a network failure reading the
-release all fall back to the DOF path (the last two with a `warnings.warn`,
-so the fallback is never silent).
+picking one; say which with `instrumento="<slug>"`. A `codNota` no snapshot is
+linked to, and a missing link file, fall back to the DOF path silently (no link
+file is the normal state until a `scjn-dof-links` release exists); a tarball not
+cached or a network failure reading the release fall back too, with a
+`warnings.warn`, so that fallback is never silent.
 
 Three readers of the release are exported for working with the corpus directly:
 
@@ -300,7 +322,7 @@ from nota2md import (
     download_scjn_leyes_index,
 )
 
-indice = download_scjn_leyes_index()          # codNota -> [{slug, archivo, ...}]
+indice = download_scjn_leyes_index()          # {"instrumentos": {slug: {"nombre", "snapshots", ...}}}
 lfca = download_scjn_leyes_corpus("lfca")     # every snapshot of one law
 
 # which federal laws exist, their name and their freshness
@@ -345,7 +367,7 @@ for ley in iter_current_federal_laws():
 ```
 
 Each item is `{"slug", "nombre", "materia", "vigencia", "resumen",
-"fecha_publicacion", "codNota", "archivo", "markdown"}` — the law's newest
+"fecha_publicacion", "archivo", "markdown", ...}` — the law's newest
 snapshot plus that law's own classification (issue #215: stratify by
 `materia`, keep only `VIGENTE`, without a second pass), picked by `fecha_publicacion`
 without decoding any of its other snapshots or its `notas/`. `slugs=[...]`
@@ -353,6 +375,30 @@ narrows the laws visited (and their order); left out, it walks every law the
 release currently ships a tarball for. It is a generator: iterating one law
 at a time never opens more than one `<slug>.tgz`, so consuming the whole
 corpus this way never holds more than one law in memory.
+
+#### The link between a snapshot and its DOF note
+
+A `codNota` is a DOF concept, so the link lives here, in `nota2md.snapshot_links`, and not in
+`scjn`. A snapshot is linked by a ladder of named rules, one rule per issue; today there are three.
+Rule 1, `unique_same_day_title`: *A snapshot is linked to a DOF note when that note was published on the
+snapshot's `fecha_publicacion`, its title contains the instrument's name, it is the only note of
+that day whose title does, and the instrument has no other snapshot dated that day.* Rule 2,
+`unique_same_day_decree_text`, is for a decree that reforms many laws and names them in its text, not
+its title: *A snapshot that no title names is linked to a DOF note of that day whose title opens with DECRETO or LEY when the full text of every such note is at hand and exactly one of those texts contains the instrument's name.* Rule 3, `unique_same_day_text`, works on every day, with or
+without a decree (an amount update published in a "Resolución Miscelánea Fiscal"): *A snapshot still unlinked, because no title names it and no DECRETO or LEY note cites it, is linked to a DOF note when the full text of every note of that day is at hand and exactly one of those texts contains the instrument's name.* Every
+snapshot gets exactly one reason, linked or not: `linked`, `date_not_in_titles`,
+`no_title_names_it`, `several_titles_name_it`, `same_day_snapshots`, `no_decree_text_cites_it`,
+`several_decree_texts_cite_it`, `no_text_cites_it`, `several_texts_cite_it` or `before_digital_text`.
+The last is final and comes from the date: the DOF has digital text only from 2 January 1973
+(`DIGITAL_TEXT_START`), so a snapshot dated earlier that no title names ends there, and rules 2 and 3
+are tried only from that day on. A link records its rule, its
+`codNota` and the note's title; an unlinked snapshot records its candidates.
+
+The links are one gzip JSON per SCJN collection (`leyes`, `reglamentos`, `lineamientos`,
+`tratados`, `estatutos`) under `<CACHE_DIR>/scjn-dof-links/`, written by
+`scripts/link_scjn_snapshots.py`, which also writes a `REPORT.md` that a person reads before the
+next rule is planned. `legal_provisions` reads the `leyes` file only. `nota2md.linking` and
+`scripts/enlaza_scjn_legislacion.py`, the first linker, are legacy and untouched.
 
 #### Cache
 
@@ -457,19 +503,17 @@ each law's most recent reform, over 42 real federal laws, and that test says in
 full what the check does and does not establish (issue #188).
 
 The SCJN corpus becoming `legal_provisions`' default source (issue #117) does
-not retire this function (issue #129's audit): the corpus links 3,291 of its
-3,724 `leyes` snapshots to a codNota (2,474 by title alone, 834 more promoted
-from their content-diff confirmation in issue #187), only 526 of them
-pre-1999, and covers nothing outside federal laws — so replaying a law's own
-reform decrees remains the only route for everything it does not reach, as
-well as the independent cross-check on what it does.
+not retire this function (issue #129's audit): the corpus covers nothing outside
+federal laws and only the reforms a link file links to a `codNota` — so
+replaying a law's own reform decrees remains the only route for everything it
+does not reach, as well as the independent cross-check on what it does.
 
 ```python
 from nota2md import reconstruct_legal_provisions
 
-# cpeum's own historial: [5592105, 5730586, ...] — oldest first, index 0 the
-# original publication (see the `scjn-leyes` readers above for where a law's
-# own historial list comes from).
+# a law's own historial: [5592105, 5730586, ...] — oldest first, index 0 the
+# original publication (see the link file of `nota2md.snapshot_links` for where
+# a law's own historial list comes from).
 dest = reconstruct_legal_provisions(
     [5592105, 5730586], "output", nombre_ley="LEY de Amnistía",
 )
@@ -484,9 +528,8 @@ same `outdir`) is read back from disk instead of fetched again.
 `nombre_ley` (the catalogue's own `nombre`, e.g. `"LEY de Amnistía"`) scopes
 every legal provision to the one instrument among the several a single decree
 may touch — pass it whenever a legal provision is shared with another law's
-history, which the release's per-law index does not mark on its own (the
-reverse index does: `download_scjn_leyes_index` maps one `codNota` to *every*
-law it reformed). Left out, a legal provision is assumed to concern only
+history, which nothing marks on its own (a decree that reformed several laws is
+linked to a snapshot of each of them in the link file). Left out, a legal provision is assumed to concern only
 this law, which holds for most of them but silently mixes in another law's
 articles for the rest.
 
@@ -537,9 +580,9 @@ nota2md download gazette-metadata     # the notas-archivo release (~59 MB, 117 a
 nota2md download all                  # all five, each into its own cache
 ```
 
-`federal-laws` brings down the reverse index plus one tarball per law.
+`federal-laws` brings down the index plus one tarball per law.
 `--slug` (repeatable) narrows it to the laws you actually want; the index
-always comes along, since it is what resolves a `codNota` to a law:
+always comes along, since the readers need it to find a law:
 
 ```bash
 nota2md download federal-laws --slug lft --slug lfca
@@ -616,7 +659,7 @@ pip install nota2md[ocr]     # also pulls in document2md, for legal_provisions' 
 ```
 
 `dofjson`, `scjn`, `beautifulsoup4`, `platformdirs` and `requests` are hard dependencies and install
-automatically, from PyPI: `nota2md` requires `scjn>=0.5.1` and `dofjson>=0.5.0`, the two packages of
+automatically, from PyPI: `nota2md` requires `scjn>=0.7.0` and `dofjson>=0.5.0`, the two packages of
 the project it builds on, and a published package never carries a URL dependency. Publish order
 across repositories is therefore `scjn` and `dofjson` before the `nota2md` release that raises their
 floor, and [`document2md`](https://github.com/legistlan/document2md) before any `nota2md` whose `ocr`
@@ -629,19 +672,36 @@ extra requires it.
 
 | Release | Owner | What `nota2md` does with it |
 |---|---|---|
-| [`scjn-leyes`](https://github.com/legistlan/scjn/releases/tag/scjn-leyes) | `scjn` | the SCJN path of `legal_provisions`, the four re-exported readers, the `codNota` linking |
+| [`scjn-leyes`](https://github.com/legistlan/scjn/releases/tag/scjn-leyes) | `scjn` | the SCJN path of `legal_provisions`, the four re-exported readers, the snapshots the `codNota` linking links |
 | [`notas-archivo`](https://github.com/legistlan/dofjson/releases/tag/notas-archivo) | `dofjson` | `legal_provisions_titles`, the DOF titles the linking matches against |
 | `scjn-reglamentos`, `scjn-lineamientos`, `scjn-tratados` | `scjn` | downloaded by `nota2md download`, read by nothing here |
 
-`historial-legislativo` is this repository's one release, a frozen record: its notes are
+The links themselves (`scjn-dof-links`, one file per SCJN collection) are destined for a release of
+this repository that does not exist yet; until then `scripts/link_scjn_snapshots.py --install` fills
+the local store. `historial-legislativo` is this repository's one release, a frozen record: its notes are
 [`.github/historial-legislativo.md`](.github/historial-legislativo.md), and nothing here can regenerate
 its assets.
 
 ## The scripts
 
-Three scripts live here because what they produce or read is this package's own:
+Five scripts live here because what they produce or read is this package's own:
 
-- `scripts/enlaza_scjn_legislacion.py` matches every SCJN snapshot a crawl downloaded to the DOF
+- `scripts/link_scjn_snapshots.py` runs the ladder of `nota2md.snapshot_links` over the five cached
+  SCJN collections (`laws`, `regulations`, `guidelines`, `treaties`, `bylaws`) and writes
+  one `<collection>.json.gz` link file per collection and a `REPORT.md` (a summary table, the
+  instruments with the most unlinked snapshots, seeded samples of linked and unlinked
+  snapshots, and every link of rules 2 and 3). It reaches the network only to fetch the texts of the
+  notes rules 2 and 3 need (for `laws` unless `--text-collection` adds others), cached under
+  `<outdir>/notes/`, the DECRETO and LEY notes first; `--decree-texts-only` fetches only those,
+  `--no-fetch` keeps it offline, `--max-fetch-seconds N` bounds the fetching.
+  `--install` also copies the files into the link store `legal_provisions` reads.
+- `scripts/diagnose_unlinked_snapshots.py` says why the rules left snapshots unlinked (by default
+  `no_text_cites_it`). Offline, it links nothing: it matches each instrument's name approximately in
+  the day's titles and cached texts, decides one cause per snapshot (a renamed law or wording variant,
+  an acronym, a partial match, no match, or a day with no digital text) and writes `FOLLOWUP.md` (counts,
+  the name variants found, the options to link them with their reach) and `followup.csv` for manual
+  follow-up, whose `verified_codNota` and `comment` columns survive a rerun.
+- `scripts/enlaza_scjn_legislacion.py` (the legacy linker, `nota2md.linking`) matches every SCJN snapshot a crawl downloaded to the DOF
   `codNota` that published it (`nota2md.linking`), writing one `indice.json` per law. It is step 4
   of `scjn`'s crawl process, run against that repository's crawl workspace (`--outdir`); a
   `codNota` is a DOF concept, so the linking lives here and not in `scjn`.
@@ -650,7 +710,9 @@ Three scripts live here because what they produce or read is this package's own:
   files and the published `indice-global.json.gz`; the `gh release upload` line it prints names
   the releases' owner (`scjn.release.release_repository`).
 - `scripts/regenera_fixtures_leyes.py` rewrites `tests/fixtures/leyes/` from the `scjn-leyes`
-  release: the ground truth `tests/test_leyes_44.py` compares a reconstruction against.
+  release: the ground truth `tests/test_leyes_44.py` compares a reconstruction against. It reads
+  `codNota` off corpus snapshots, which `scjn` 0.7.0 no longer carries, so it cannot run until it
+  reads the link store.
 
 They import `nota2md` from the repository root and `scjn`/`dofjson` from PyPI; a clone needs no
 `pip install -e .` to run them.
@@ -678,7 +740,9 @@ wheel for macOS x86_64).
 | `test_html_converter.py` | the HTML-to-Markdown converter |
 | `test_leyes.py` | `reconstruct_legal_provisions` |
 | `test_leyes_44.py` | reconstruction against the reference laws (network) |
-| `test_linking.py` | matching a snapshot to the DOF `codNota` that produced it |
+| `test_link_scjn_snapshots.py` | `scripts/link_scjn_snapshots.py`: the core, the note-text cache, the report, whole runs (fetcher injected) |
+| `test_linking.py` | the legacy linker (`nota2md.linking`) |
+| `test_snapshot_links.py` | `nota2md.snapshot_links`: rules 1 and 2, the link store, the `codNota` lookup |
 | `test_packaging.py` | `[tool.uv] cache-keys` lists `nota2md/__init__.py`, where the dynamic version lives |
 
 Shared helpers live in `tests/conftest.py`, one definition each. After merging or deleting tests,

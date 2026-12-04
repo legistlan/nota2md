@@ -7,7 +7,7 @@ sources. Which one answers is the package's one real decision.
 
 | Source | How | When |
 |---|---|---|
-| **SCJN** | reads the law's consolidated text as it read right after this reform out of the `scjn-leyes` release, with no DOF request at all | the default, whenever the corpus covers this `codNota` with a link the project is certain of; `source="dof"` turns it off |
+| **SCJN** | reads the law's consolidated text as it read right after this reform out of the `scjn-leyes` release, with no DOF request at all | the default, whenever the `leyes` link file links a snapshot to this `codNota`; `source="dof"` turns it off |
 | **HTML** | converts the note's `cadenaContenido` HTML directly, with a DOF-tailored BeautifulSoup converter | the note has digital text; preferred, since it is clean, already scoped to the one note, and needs no OCR |
 | **Image** | downloads the note's scanned page images through `dofjson`, OCRs them with `document2md` and mineru, then slices out the one note | image-only notes, or any note when the certified scanned original is wanted |
 | **PDF** | downloads the note's own PDF (the edition PDF sliced to its pages, through `dofjson.download_nota_pdf`), OCRs it, then slices out the one note | when a PDF is preferable to page images |
@@ -20,10 +20,11 @@ same whichever source it came from.
 
 The Court's legislative database keeps, for every reform of every federal law,
 a snapshot of the law's consolidated text exactly as it read right after that
-reform. Those snapshots are crawled through the SCJN's own SCOW JSON API,
-matched to the DOF `codNota` that enacted them (see [Linking](linking.qmd)) and
-published as the `scjn-leyes` release: 315 laws, 3,724 snapshots. A `codNota`
-the release covers is answered straight out of it, which is what
+reform. Those snapshots are crawled through the SCJN's own SCOW JSON API and
+published as the `scjn-leyes` release, which holds SCJN data only. The link from
+a snapshot to the DOF `codNota` that enacted it is `nota2md`'s own (see
+[Linking](linking.qmd)). A `codNota` the link file links to a snapshot is
+answered straight out of the release, which is what
 [reconstruction](reconstruction.qmd) otherwise has to infer by replaying every
 reform decree in order.
 
@@ -45,9 +46,9 @@ text.
 
 A `codNota` whose decree reformed several laws at once resolves to more than
 one law and raises `ValueError` listing the candidates; `instrumento="<slug>"`
-says which. A `codNota` the corpus does not cover, a law not on disk, or a
-network failure reading the release all fall back to the DOF path, the last two
-with a warning.
+says which. A `codNota` no snapshot is linked to, or no link file at all, falls
+back to the DOF path silently; a law not on disk or a network failure reading
+the release fall back too, with a warning.
 
 ## Notes SIDOF does not have
 

@@ -37,8 +37,8 @@ back to the DOF's HTML, images or PDF; `source="dof"` forces the original.
 ::: {.front}
 ### The gazette side of the project
 
-`nota2md.linking` is the one place that knows how an SCJN snapshot becomes a
-`codNota`, and `reconstruct_legal_provisions` rebuilds a law from the DOF
+`nota2md.snapshot_links` is the one place that knows how an SCJN snapshot
+becomes a `codNota`, one named rule at a time, and `reconstruct_legal_provisions` rebuilds a law from the DOF
 alone.
 :::
 ::: {.front}
@@ -74,7 +74,7 @@ two ways to call it, [Sources](pages/sources.qmd) for how a note's text is
 chosen and cut, [Linking](pages/linking.qmd) for how a snapshot gets its
 `codNota`, [Reconstruction](pages/reconstruction.qmd) for the replay of a law's
 decrees, [Releases](pages/releases.qmd) for the data it reads, and
-[Scripts](pages/scripts.qmd) for the three scripts that maintain the corpus'
+[Scripts](pages/scripts.qmd) for the five scripts that maintain the corpus'
 DOF side. Extending the package itself is documented separately, on the
 [developer docs](https://legistlan.github.io/nota2md/dev/).
 

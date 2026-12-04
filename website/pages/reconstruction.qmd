@@ -11,10 +11,12 @@ article's own previous text, every fracción or inciso a reform elides with
 the law.
 
 ```python
-from nota2md import download_scjn_leyes_corpus, reconstruct_legal_provisions
+from nota2md import reconstruct_legal_provisions
+from nota2md.snapshot_links import read_links
 
-ley = download_scjn_leyes_corpus("lamn")
-historial = [s["codNota"] for s in ley["snapshots"] if s["codNota"]]   # oldest first
+links = read_links("leyes")      # None until the link file is installed (see Linking)
+ley = links["instrumentos"]["lamn"]["snapshots"]
+historial = [s["codNota"] for s in ley if s["codNota"]]   # oldest first
 
 dest = reconstruct_legal_provisions(historial, "output", nombre_ley="LEY de Amnistía")
 print(dest)   # output/ley-<first codNota>.md
@@ -28,9 +30,8 @@ instead of fetched again.
 ## Why it is still here
 
 The SCJN corpus became `legal_provisions`' default source, and that does not
-retire this function. The corpus links 3,291 of its 3,724 `leyes` snapshots to
-a `codNota`, only 526 of them pre-1999, and covers nothing outside federal
-laws: replaying a law's own reform decrees remains the only route for
+retire this function. The corpus covers only the reforms a link file links to
+a `codNota`, and nothing outside federal laws: replaying a law's own reform decrees remains the only route for
 everything the corpus does not reach, and the independent cross-check on what
 it does.
 
@@ -38,9 +39,9 @@ it does.
 
 The catalogue's own `nombre` (`"LEY de Amnistía"`) scopes every note to the one
 instrument among the several a single decree may touch. Pass it whenever a note
-is shared with another law's history, which the release's per-law index does
-not mark on its own (the reverse index does: `download_scjn_leyes_index` maps
-one `codNota` to every law it reformed). Left out, a note is assumed to concern
+is shared with another law's history, which nothing marks on its own (a decree
+that reformed several laws is linked to a snapshot of each of them in the link
+file). Left out, a note is assumed to concern
 only this law, which holds for most of them but silently mixes in another law's
 articles for the rest.
 
